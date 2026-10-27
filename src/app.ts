@@ -30,6 +30,7 @@ import departmentRoutes from './modules/department/department.routes'
 import datasourceRoutes from './modules/datasource/datasource.routes'
 import datasetRoutes from './modules/dataset/dataset.routes'
 import dashboardRoutes from './modules/dashboard/dashboard.routes'
+import dashboardVersionRoutes from './modules/dashboard/dashboard-version.routes'
 import dashboardGroupRoutes from './modules/dashboard/dashboard-group.routes'
 import dashboardTemplateRoutes from './modules/dashboard/dashboard-template.routes'
 import chartRoutes from './modules/chart/chart.routes'
@@ -44,6 +45,10 @@ import positionRoutes from './modules/position/position.routes'
 import scheduledTaskRoutes from './modules/scheduled-task/scheduled-task.routes'
 import monitorRoutes from './modules/monitor/monitor.routes'
 import materialRoutes from './modules/material/material.routes'
+import alertRoutes from './modules/alert/alert.routes'
+import reportRoutes from './modules/report/report.routes'
+import lineageRoutes from './modules/lineage/lineage.routes'
+import usageRoutes from './modules/usage/usage.routes'
 import fs from 'fs'
 import path from 'path'
 
@@ -188,6 +193,7 @@ app.use(departmentRoutes.routes()).use(departmentRoutes.allowedMethods())
 app.use(datasourceRoutes.routes()).use(datasourceRoutes.allowedMethods())
 app.use(datasetRoutes.routes()).use(datasetRoutes.allowedMethods())
 app.use(dashboardRoutes.routes()).use(dashboardRoutes.allowedMethods())
+app.use(dashboardVersionRoutes.routes()).use(dashboardVersionRoutes.allowedMethods())
 app.use(dashboardGroupRoutes.routes()).use(dashboardGroupRoutes.allowedMethods())
 app.use(dashboardTemplateRoutes.routes()).use(dashboardTemplateRoutes.allowedMethods())
 app.use(chartRoutes.routes()).use(chartRoutes.allowedMethods())
@@ -202,6 +208,11 @@ app.use(positionRoutes.routes()).use(positionRoutes.allowedMethods())
 app.use(scheduledTaskRoutes.routes()).use(scheduledTaskRoutes.allowedMethods())
 app.use(monitorRoutes.routes()).use(monitorRoutes.allowedMethods())
 app.use(materialRoutes.routes()).use(materialRoutes.allowedMethods())
+app.use(alertRoutes.routes()).use(alertRoutes.allowedMethods())
+app.use(reportRoutes.routes()).use(reportRoutes.allowedMethods())
+app.use(lineageRoutes.routes()).use(lineageRoutes.allowedMethods())
+// 使用分析 (看板打开埋点统计)
+app.use(usageRoutes.routes()).use(usageRoutes.allowedMethods())
 
 // 14. 启动 Token 黑名单后台清理 GC
 startBlacklistGc()
@@ -226,6 +237,8 @@ app.use(async (ctx) => {
           datasources: '/api/datasources',
           datasets: '/api/datasets',
           dashboards: '/api/dashboards',
+          dashboardVersions: '/api/dashboards/:id/versions',
+          usageOverview: '/api/usage/overview',
           dashboardGroups: '/api/dashboard-groups',
           dashboardTemplates: '/api/dashboard-templates',
           charts: '/api/charts',

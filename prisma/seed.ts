@@ -714,6 +714,17 @@ async function main() {
       icon: 'Picture',
       perms: 'material:view',
     },
+    {
+      id: 107,
+      name: '使用分析',
+      parentId: 0,
+      orderNum: 16,
+      path: '/system/usage',
+      component: 'system/usage',
+      menuType: 'C',
+      icon: 'TrendCharts',
+      perms: 'system:usage:view',
+    },
   ]
 
   for (const m of menus) {

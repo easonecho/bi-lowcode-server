@@ -8,6 +8,7 @@ import { validate, idParamSchema } from '../../middleware/validate'
 import { requirePermission } from '../../middleware/role'
 import { listDashboardSchema, createDashboardSchema, updateDashboardSchema } from './dashboard.dto'
 import { dashboardService } from './dashboard.service'
+import { trackDashboardView } from '../usage/usage.service'
 
 const router = new Router({ prefix: '/api/dashboards' })
 
@@ -19,7 +20,16 @@ router.get('/', requirePermission('dashboard:view'), validate(listDashboardSchem
 })
 
 router.get('/:id', requirePermission('dashboard:view'), validate(idParamSchema), async (ctx) => {
-  ctx.body = ResponseUtil.success(await dashboardService.getById(ctx.params.id as any))
+  const dashboard = await dashboardService.getById(ctx.params.id as any)
+  // 使用分析埋点: 记录看板打开事件 (异步, 不阻塞响应)
+  const { userId, username } = ctx.state.user as JwtPayload
+  trackDashboardView({
+    dashboardId: dashboard.id,
+    dashboardName: dashboard.name,
+    userId,
+    username,
+  })
+  ctx.body = ResponseUtil.success(dashboard)
 })
 
 router.post(

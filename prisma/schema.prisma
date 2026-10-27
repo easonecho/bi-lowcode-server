@@ -57,6 +57,9 @@ model User {
   dashboardGroups    DashboardGroup[]    @relation("UserDashboardGroup")
   dashboardTemplates DashboardTemplate[] @relation("UserDashboardTemplate")
   materials          Material[]          @relation("UserMaterial")
+  alertRules         AlertRule[]         @relation("UserAlertRule")
+  reportSubscriptions ReportSubscription[] @relation("UserReportSubscription")
+  dashboardVersions   DashboardVersion[]   @relation("UserDashboardVersion")
 
   // 多角色关联 (P0: 用户-角色多对多)
   userRoles UserRole[]
@@ -184,15 +187,21 @@ model Dataset {
   id            Int      @id @default(autoincrement())
   name          String   @db.VarChar(100)       // 数据集名称
   description   String?  @db.VarChar(500)        // 描述
-  datasourceId  Int                              // 关联数据源
-  datasource    Datasource @relation(fields: [datasourceId], references: [id])
-  sql           String   @db.Text                // SQL 查询语句
-  fields        Json?                            // 字段定义 (JSON: 字段名/类型/别名)
+  type          String   @default("sql") @db.VarChar(20) // 类型: sql=SQL查询, file=文件上传(Excel/CSV)
+  datasourceId  Int?                             // 关联数据源 (file 类型数据集为 null)
+  datasource    Datasource? @relation(fields: [datasourceId], references: [id])
+  sql           String   @db.Text                // SQL 查询语句 (file 类型为空串)
+  fields        Json?                            // 字段定义 (JSON: 字段名/类型/别名/计算字段)
   params        Json?                            // 参数定义 (JSON: 参数名/类型/默认值, 供参数化查询)
   cacheEnabled  Boolean  @default(false)         // 是否启用缓存
   cacheTtl      Int      @default(300)           // 缓存时间 (秒)
   creatorId     Int
   creator       User     @relation("UserDataset", fields: [creatorId], references: [id])
+
+  // 文件数据集的解析结果 (file 类型专用, 1:1)
+  fileData      DatasetData?
+  // 抽取模式快照 (SQL 类型可选, 1:1)
+  extract       DatasetExtract?
 
   // 审计 + 租户
   tenantId      Int      @default(1)
@@ -203,12 +212,98 @@ model Dataset {
   updatedAt     DateTime @updatedAt @map("updated_at")
 
   charts Chart[]
+  rowPermissions RowPermission[]
+  columnPermissions ColumnPermission[]
+  alertRules AlertRule[]
 
   @@map("datasets")
   @@index([datasourceId])
   @@index([creatorId])
   @@index([tenantId])
   @@index([deleted])
+}
+
+/// 文件数据集 (Excel/CSV) 解析后的数据快照, 与 Dataset 1:1
+model DatasetData {
+  id        Int      @id @default(autoincrement())
+  datasetId Int      @unique
+  dataset   Dataset  @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  columns   Json                             // 列定义 [{ name, type }] type: string|number|boolean|date
+  rows      Json                             // 数据行 (对象数组, key 为列名)
+  rowCount  Int      @default(0)             // 总行数
+  fileName  String?  @db.VarChar(255)        // 上传的原始文件名
+  fileSize  Int?                             // 文件大小 (字节)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("dataset_data")
+}
+
+/// 抽取模式快照: 将 SQL 数据集结果物化为本地快照, 执行时优先读快照 (与 Dataset 1:1)
+model DatasetExtract {
+  id            Int      @id @default(autoincrement())
+  datasetId     Int      @unique
+  dataset       Dataset  @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  columns       Json                             // 原始列名数组
+  rows          Json                             // 抽取的数据行 (对象数组, key 为原始列名)
+  rowCount      Int      @default(0)             // 抽取行数
+  lastExtractAt DateTime @default(now())         // 最近一次抽取时间
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("dataset_extracts")
+}
+
+/// 行级数据权限规则: 同一数据集内按用户/角色/部门过滤数据行
+model RowPermission {
+  id          Int      @id @default(autoincrement())
+  datasetId   Int
+  dataset     Dataset  @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  name        String   @db.VarChar(100)         // 规则名称
+  subjectType String   @default("all") @db.VarChar(20) // all | role | user | dept
+  subjectId   Int?                              // role/user/dept ID, all 时为 null
+  conditions  Json                              // 条件数组 [{ field, operator, value }]
+  enabled     Boolean  @default(true)
+  priority    Int      @default(0)
+
+  // 审计 + 租户
+  tenantId    Int      @default(1)
+  createBy    String?  @db.VarChar(50)
+  updateBy    String?  @db.VarChar(50)
+  deleted     Boolean  @default(false) @map("del_flag")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("row_permissions")
+  @@index([datasetId])
+  @@index([tenantId])
+}
+
+/// 数据集列级权限 (字段隐藏) 规则: 命中规则的用户将看不到配置的字段
+model ColumnPermission {
+  id          Int      @id @default(autoincrement())
+  datasetId   Int
+  dataset     Dataset  @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  name        String   @db.VarChar(100)         // 规则名称
+  subjectType String   @default("all") @db.VarChar(20) // all | role | user | dept
+  subjectId   Int?                              // role/user/dept ID, all 时为 null
+  fields      Json                              // 被隐藏的字段名数组 (数据集字段展示名)
+  enabled     Boolean  @default(true)
+  priority    Int      @default(0)
+
+  // 审计 + 租户
+  tenantId    Int      @default(1)
+  createBy    String?  @db.VarChar(50)
+  updateBy    String?  @db.VarChar(50)
+  deleted     Boolean  @default(false) @map("del_flag")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("column_permissions")
+  @@index([datasetId])
+  @@index([tenantId])
 }
 
 // ============================================================================
@@ -242,6 +337,8 @@ model Dashboard {
   charts Chart[]
   shares DashboardShare[]
   favorites DashboardFavorite[]
+  reportSubscriptions ReportSubscription[]
+  versions DashboardVersion[]
 
   @@map("dashboards")
   @@index([creatorId])
@@ -280,6 +377,52 @@ model DashboardShare {
   @@index([dashboardId])
   @@index([userId])
   @@index([roleId])
+}
+
+/// 看板版本快照 (版本管理: 手动保存 / 恢复前自动备份)
+model DashboardVersion {
+  id          Int       @id @default(autoincrement())
+  dashboardId Int
+  dashboard   Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+  versionNo   Int                                  // 看板内递增版本号
+  name        String    @db.VarChar(100)           // 快照时的看板名称
+  remark      String?   @db.VarChar(500)           // 版本备注
+  snapshot    Json                                 // 看板配置快照 (layout/description/thumbnail 等)
+  creatorId   Int
+  creator     User      @relation("UserDashboardVersion", fields: [creatorId], references: [id])
+
+  // 审计 + 租户
+  tenantId    Int       @default(1)
+  createBy    String?   @db.VarChar(50)
+  updateBy    String?   @db.VarChar(50)
+  deleted     Boolean   @default(false) @map("del_flag")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@unique([dashboardId, versionNo])
+  @@map("dashboard_versions")
+  @@index([dashboardId])
+  @@index([creatorId])
+  @@index([tenantId])
+  @@index([deleted])
+}
+
+/// 看板使用事件 (使用分析埋点: 每次打开看板记录一条)
+/// 不设外键, 看板删除后仍保留历史统计
+model UsageEvent {
+  id            Int      @id @default(autoincrement())
+  tenantId      Int      @default(1)
+  dashboardId   Int?
+  dashboardName String   @db.VarChar(100)
+  userId        Int?                          // 匿名分享访问为 null
+  username      String?  @db.VarChar(50)
+  source        String   @default("web") @db.VarChar(20) // web=站内, share=公开分享
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@map("usage_events")
+  @@index([tenantId, createdAt])
+  @@index([dashboardId])
+  @@index([userId])
 }
 
 // 图表模型 (P0: 新增 creatorId)
@@ -560,4 +703,123 @@ model Material {
   @@index([tenantId])
   @@index([deleted])
   @@index([type])
+}
+
+// ============================================================================
+// 8. 告警订阅模块 (P1)
+// ============================================================================
+
+/// 告警规则: 按数据集聚合值与阈值比较, cron 定时评估
+model AlertRule {
+  id          Int      @id @default(autoincrement())
+  name        String   @db.VarChar(100)          // 规则名称
+  datasetId   Int
+  dataset     Dataset  @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  field       String?  @db.VarChar(100)          // 参与聚合的字段 (count 时可空)
+  aggregate   String   @default("count") @db.VarChar(20) // count | sum | avg | max | min
+  operator    String   @default("gt") @db.VarChar(10)    // gt | gte | lt | lte | eq | ne
+  threshold   Float                              // 阈值
+  cron        String   @default("0 * * * *") @db.VarChar(100) // 标准 5 段 cron
+  enabled     Boolean  @default(true)
+  webhookUrl  String?  @db.VarChar(500)          // 可选: 触发后回调
+  lastRunAt   DateTime?                          // 上次评估时间
+  lastValue   Float?                             // 上次评估结果值
+  creatorId   Int
+  creator     User     @relation("UserAlertRule", fields: [creatorId], references: [id])
+
+  // 审计 + 租户
+  tenantId    Int      @default(1)
+  createBy    String?  @db.VarChar(50)
+  updateBy    String?  @db.VarChar(50)
+  deleted     Boolean  @default(false) @map("del_flag")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  events AlertEvent[]
+
+  @@map("alert_rules")
+  @@index([datasetId])
+  @@index([tenantId])
+  @@index([deleted])
+}
+
+/// 告警事件: 规则触发后的记录
+model AlertEvent {
+  id         Int      @id @default(autoincrement())
+  ruleId     Int
+  rule       AlertRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  ruleName   String   @db.VarChar(100)
+  datasetId  Int
+  value      Float
+  threshold  Float
+  message    String   @db.VarChar(500)
+  status     Int      @default(0)                // 0=未读, 1=已读
+  tenantId   Int      @default(1)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@map("alert_events")
+  @@index([ruleId])
+  @@index([tenantId])
+  @@index([status])
+}
+
+// ============================================================================
+// 9. 定时报表订阅模块
+// ============================================================================
+
+/// 报表订阅: 按 cron 定时生成看板数据快照并投递
+model ReportSubscription {
+  id           Int      @id @default(autoincrement())
+  name         String   @db.VarChar(100)          // 订阅名称
+  dashboardId  Int
+  dashboard    Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+  cron         String   @default("0 9 * * *") @db.VarChar(100) // 标准 5 段 cron
+  recipients   String?  @db.VarChar(500)           // 收件人 (逗号分隔, 站内展示)
+  channel      String   @default("inbox") @db.VarChar(20) // inbox=站内投递 | webhook=回调推送
+  webhookUrl   String?  @db.VarChar(500)           // channel=webhook 时的回调地址
+  enabled      Boolean  @default(true)
+  lastRunAt    DateTime?                            // 上次生成时间
+  lastStatus   String?  @db.VarChar(20)            // success | failed
+  lastMessage  String?  @db.VarChar(500)           // 上次执行结果摘要
+  creatorId    Int
+  creator      User     @relation("UserReportSubscription", fields: [creatorId], references: [id])
+
+  // 审计 + 租户
+  tenantId     Int      @default(1)
+  createBy     String?  @db.VarChar(50)
+  updateBy     String?  @db.VarChar(50)
+  deleted      Boolean  @default(false) @map("del_flag")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  deliveries ReportDelivery[]
+
+  @@map("report_subscriptions")
+  @@index([dashboardId])
+  @@index([tenantId])
+  @@index([deleted])
+}
+
+/// 报表投递记录: 每次定时执行生成的快照
+model ReportDelivery {
+  id             Int      @id @default(autoincrement())
+  subscriptionId Int
+  subscription   ReportSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  dashboardId    Int
+  dashboardName  String   @db.VarChar(100)
+  title          String   @db.VarChar(200)
+  content        Json                              // 报表快照 (看板信息 + 各图表数据)
+  recipients     String   @default("") @db.VarChar(500)
+  channel        String   @default("inbox") @db.VarChar(20)
+  status         String   @default("success") @db.VarChar(20) // success | failed
+  message        String?  @db.VarChar(500)
+  readFlag       Int      @default(0)              // 0=未读 1=已读
+  tenantId       Int      @default(1)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@map("report_deliveries")
+  @@index([subscriptionId])
+  @@index([dashboardId])
+  @@index([tenantId])
+  @@index([readFlag])
 }

@@ -6,8 +6,11 @@
 import { prisma } from '../../config/prisma'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
-import { ensureTenantScope } from '../../utils/request-context'
+import { ensureTenantScope, runWithContext } from '../../utils/request-context'
 import { ensureDataScope } from '../../utils/data-scope'
+import { datasetService } from '../dataset/dataset.service'
+import { trackDashboardView } from '../usage/usage.service'
+import type { AggregateSpec } from '../../utils/aggregate'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
 
@@ -85,20 +88,13 @@ export async function revokeShare(dashboardId: number) {
 }
 
 /**
- * 公开访问看板 (通过 share token + 可选密码)
+ * 内部: 按 token 加载分享看板并校验 存在/过期/密码
+ * 供「公开看板详情」与「公开数据集取数」复用
  */
-export async function getPublicDashboard(token: string, password?: string) {
+async function loadSharedDashboard(token: string, password?: string) {
   const d = await prisma.dashboard.findFirst({
     where: { shareToken: token, deleted: false },
-    include: {
-      charts: {
-        where: { deleted: false },
-        include: { dataset: { select: { id: true, name: true } } },
-        orderBy: { createdAt: 'asc' as const },
-      },
-    },
   })
-
   if (!d) throw BizException.notFound(ErrorCode.DASHBOARD_SHARE_NOT_FOUND)
 
   // 过期校验
@@ -115,6 +111,45 @@ export async function getPublicDashboard(token: string, password?: string) {
       throw new BizException(ErrorCode.DASHBOARD_SHARE_PASSWORD_INVALID, '访问密码错误')
     }
   }
+  return d
+}
+
+/** 从看板 layout 中解析实际绑定的数据集 ID 集合 (公开取数白名单) */
+function collectLayoutDatasetIds(layout: unknown): Set<number> {
+  const ids = new Set<number>()
+  const components = (layout as { components?: unknown })?.components
+  if (!Array.isArray(components)) return ids
+  for (const c of components) {
+    const id = (c as { dataSource?: { datasetId?: unknown } })?.dataSource?.datasetId
+    if (typeof id === 'number' && Number.isFinite(id)) ids.add(id)
+  }
+  return ids
+}
+
+/**
+ * 公开访问看板 (通过 share token + 可选密码)
+ */
+export async function getPublicDashboard(token: string, password?: string) {
+  const shared = await loadSharedDashboard(token, password)
+  const d = await prisma.dashboard.findUnique({
+    where: { id: shared.id },
+    include: {
+      charts: {
+        where: { deleted: false },
+        include: { dataset: { select: { id: true, name: true } } },
+        orderBy: { createdAt: 'asc' as const },
+      },
+    },
+  })
+  if (!d) throw BizException.notFound(ErrorCode.DASHBOARD_SHARE_NOT_FOUND)
+
+  // 使用分析埋点: 公开分享访问计入看板打开 (匿名, 无用户)
+  trackDashboardView({
+    dashboardId: d.id,
+    dashboardName: d.name,
+    tenantId: d.tenantId,
+    source: 'share',
+  })
 
   return {
     id: d.id,
@@ -133,9 +168,67 @@ export async function getPublicDashboard(token: string, password?: string) {
   }
 }
 
+/**
+ * 公开数据集取数 (匿名访问, 供分享页/嵌入页图表使用)
+ * 安全约束:
+ *   - 仅允许该看板 layout 中实际绑定的数据集, 防止枚举拖库
+ *   - 以匿名上下文执行: 仅 tenantId, userId/roleId=0 → RLS 只命中「全员」规则
+ */
+export async function executePublicDataset(
+  token: string,
+  datasetId: number,
+  opts: { password?: string; limit?: number } = {},
+) {
+  const d = await loadSharedDashboard(token, opts.password)
+  if (!collectLayoutDatasetIds(d.layout).has(datasetId)) {
+    throw BizException.notFound(ErrorCode.DATASET_NOT_FOUND)
+  }
+
+  const limit = Math.min(Math.max(opts.limit ?? 5000, 1), 10000)
+  return runWithContext(
+    {
+      tenantId: d.tenantId,
+      userId: 0,
+      roleId: 0,
+      roleIds: [],
+      dsType: 'all',
+      username: 'public-share',
+    },
+    () => datasetService.execute(datasetId, limit),
+  )
+}
+
+/**
+ * 公开数据集聚合查询 (分享页/嵌入页图表使用, 与 executePublicDataset 同一套安全约束)
+ */
+export async function queryPublicDataset(
+  token: string,
+  datasetId: number,
+  opts: { password?: string; spec: AggregateSpec },
+) {
+  const d = await loadSharedDashboard(token, opts.password)
+  if (!collectLayoutDatasetIds(d.layout).has(datasetId)) {
+    throw BizException.notFound(ErrorCode.DATASET_NOT_FOUND)
+  }
+
+  return runWithContext(
+    {
+      tenantId: d.tenantId,
+      userId: 0,
+      roleId: 0,
+      roleIds: [],
+      dsType: 'all',
+      username: 'public-share',
+    },
+    () => datasetService.query(datasetId, opts.spec),
+  )
+}
+
 export const shareService = {
   getShareConfig,
   createShare,
   revokeShare,
   getPublicDashboard,
+  executePublicDataset,
+  queryPublicDataset,
 }

@@ -7,7 +7,13 @@ import Router from '@koa/router'
 import { ResponseUtil } from '../../utils/response'
 import { validate, idParamSchema } from '../../middleware/validate'
 import { requirePermission } from '../../middleware/role'
-import { createShareSchema, publicShareSchema, verifyShareSchema } from './share.dto'
+import {
+  createShareSchema,
+  publicDatasetExecuteSchema,
+  publicDatasetQuerySchema,
+  publicShareSchema,
+  verifyShareSchema,
+} from './share.dto'
 import { shareService } from './share.service'
 
 const router = new Router()
@@ -68,5 +74,38 @@ router.post('/api/public/dashboards/:token', validate(verifyShareSchema), async 
     await shareService.getPublicDashboard(ctx.params.token as string, body?.password),
   )
 })
+
+/** 公开数据集取数 (分享页/嵌入页图表渲染, 匿名) */
+router.post(
+  '/api/public/dashboards/:token/datasets/:datasetId/execute',
+  validate(publicDatasetExecuteSchema),
+  async (ctx) => {
+    const body = ctx.request.body as { password?: string; limit?: number }
+    ctx.body = ResponseUtil.success(
+      await shareService.executePublicDataset(
+        ctx.params.token as string,
+        Number(ctx.params.datasetId),
+        { password: body?.password, limit: body?.limit },
+      ),
+    )
+  },
+)
+
+/** 公开数据集聚合查询 (分享页/嵌入页图表渲染, 匿名) */
+router.post(
+  '/api/public/dashboards/:token/datasets/:datasetId/query',
+  validate(publicDatasetQuerySchema),
+  async (ctx) => {
+    const body = ctx.request.body as { password?: string } & Record<string, unknown>
+    const { password, ...spec } = body
+    ctx.body = ResponseUtil.success(
+      await shareService.queryPublicDataset(
+        ctx.params.token as string,
+        Number(ctx.params.datasetId),
+        { password, spec: spec as any },
+      ),
+    )
+  },
+)
 
 export default router

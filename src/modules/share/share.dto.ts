@@ -3,6 +3,7 @@
  */
 import { z } from 'zod'
 import { idParamSchema } from '../../middleware/validate'
+import { datasetQueryBodySchema } from '../dataset/dataset.dto'
 
 export const createShareSchema = idParamSchema.extend({
   body: z.object({
@@ -28,5 +29,31 @@ export const verifyShareSchema = z.object({
 export const publicShareSchema = z.object({
   params: z.object({
     token: z.string().min(1).max(64),
+  }),
+})
+
+/** 公开数据集取数 (分享页/嵌入页匿名调用) */
+export const publicDatasetExecuteSchema = z.object({
+  params: z.object({
+    token: z.string().min(1).max(64),
+    datasetId: z.coerce.number().int().positive(),
+  }),
+  body: z
+    .object({
+      password: z.string().min(1).max(100).optional(),
+      limit: z.coerce.number().int().min(1).max(10000).optional(),
+    })
+    .optional()
+    .default({}),
+})
+
+/** 公开数据集聚合查询 (分享页/嵌入页匿名调用) */
+export const publicDatasetQuerySchema = z.object({
+  params: z.object({
+    token: z.string().min(1).max(64),
+    datasetId: z.coerce.number().int().positive(),
+  }),
+  body: datasetQueryBodySchema.extend({
+    password: z.string().min(1).max(100).optional(),
   }),
 })

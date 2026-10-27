@@ -82,6 +82,14 @@ export const ErrorCode = {
   TASK_NOT_FOUND: 55001,
   TASK_NAME_EXISTS: 55002,
   TASK_CRON_INVALID: 55003,
+  // 告警订阅 56xxx (P1)
+  ALERT_RULE_NOT_FOUND: 56001,
+  // 定时报表订阅 57xxx
+  REPORT_SUBSCRIPTION_NOT_FOUND: 57001,
+  REPORT_DELIVERY_NOT_FOUND: 57002,
+  // 看板版本 58xxx
+  DASHBOARD_VERSION_NOT_FOUND: 58001,
+  DASHBOARD_VERSION_EMPTY: 58002, // 看板暂无版本快照
 
   // 图表模块 6xxxx
   CHART_NOT_FOUND: 60001,
@@ -167,6 +175,11 @@ export const ErrorMessage: Record<number, string> = {
   [ErrorCode.TASK_NOT_FOUND]: '定时任务不存在',
   [ErrorCode.TASK_NAME_EXISTS]: '任务名称已存在',
   [ErrorCode.TASK_CRON_INVALID]: 'cron 表达式无效',
+  [ErrorCode.ALERT_RULE_NOT_FOUND]: '告警规则不存在',
+  [ErrorCode.REPORT_SUBSCRIPTION_NOT_FOUND]: '报表订阅不存在',
+  [ErrorCode.REPORT_DELIVERY_NOT_FOUND]: '报表投递记录不存在',
+  [ErrorCode.DASHBOARD_VERSION_NOT_FOUND]: '看板版本不存在',
+  [ErrorCode.DASHBOARD_VERSION_EMPTY]: '看板暂无版本快照',
 
   [ErrorCode.CHART_NOT_FOUND]: '图表不存在',
 
