@@ -344,6 +344,29 @@ export const swaggerSpec = {
         responses: { 200: { description: '修改成功' } },
       },
     },
+    '/api/users/{id}/password': {
+      put: {
+        tags: ['用户管理'],
+        summary: '管理员重置密码',
+        description: '不校验原密码，仅管理员可用，操作会写入操作日志',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['password'],
+                properties: {
+                  password: { type: 'string', minLength: 6, maxLength: 50, description: '新密码' },
+                },
+              },
+            },
+          },
+        },
+        responses: { 200: { description: '密码已重置' } },
+      },
+    },
     // ==================== 数据源管理 ====================
     '/api/datasources': {
       get: {

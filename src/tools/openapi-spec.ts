@@ -14,7 +14,7 @@
 
 import fs from 'fs'
 import path from 'path'
-import { fileURLToPath, pathToFileURL } from 'url'
+import { pathToFileURL } from 'url'
 
 import { swaggerSpec } from '../config/swagger'
 
@@ -56,15 +56,30 @@ const TAG_BY_ROUTE_FILE: Record<string, string> = {
   metrics: '运行指标',
 }
 
-/** 路由模块所在目录（相对本文件） */
-const MODULES_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'modules')
+/**
+ * 路由模块所在目录。
+ * 不用 import.meta.url / __dirname：本项目同时存在「tsx 直跑源码」和「tsc 编译后跑 dist」两种执行方式，
+ * 而 tsconfig 是 CommonJS，import.meta 会让 tsc 报错。两者都是从仓库根目录运行，用 cwd 足够稳。
+ */
+function resolveModulesDir(): string {
+  const candidates = [
+    path.join(process.cwd(), 'src', 'modules'),
+    path.join(process.cwd(), 'dist', 'modules'),
+  ]
+  const hit = candidates.find((dir) => fs.existsSync(dir))
+  if (!hit) {
+    throw new Error(`找不到路由模块目录，请在仓库根目录执行（已尝试: ${candidates.join(', ')}）`)
+  }
+  return hit
+}
 
 /** 收集所有路由模块文件（同时兼容 tsx 直跑 .ts 与编译后跑 .js） */
 function findRouteFiles(): string[] {
+  const modulesDir = resolveModulesDir()
   const found: string[] = []
-  for (const entry of fs.readdirSync(MODULES_DIR, { withFileTypes: true })) {
+  for (const entry of fs.readdirSync(modulesDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
-    const dirPath = path.join(MODULES_DIR, entry.name)
+    const dirPath = path.join(modulesDir, entry.name)
     for (const file of fs.readdirSync(dirPath)) {
       if (/\.routes\.(ts|js)$/.test(file)) found.push(path.join(dirPath, file))
     }

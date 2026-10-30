@@ -4035,6 +4035,51 @@
         ]
       }
     },
+    "/api/users/{id}/password": {
+      "put": {
+        "description": "不校验原密码，仅管理员可用，操作会写入操作日志",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "password": {
+                    "description": "新密码",
+                    "maxLength": 50,
+                    "minLength": 6,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "password"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "密码已重置"
+          }
+        },
+        "summary": "管理员重置密码",
+        "tags": [
+          "用户管理"
+        ]
+      }
+    },
     "/api/users/{id}/role": {
       "patch": {
         "parameters": [

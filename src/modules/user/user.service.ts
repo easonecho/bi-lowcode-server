@@ -138,6 +138,22 @@ export async function changeRole(id: number, roleId: number) {
   return toVO(u)
 }
 
+/**
+ * 管理员重置用户密码
+ * - 校验目标用户存在且未删除（getById 已处理）
+ * - 日志只记录操作人与目标 id，不记录密码明文/密文
+ */
+export async function resetPassword(id: number, password: string, operatorId: number) {
+  await getById(id)
+  const hashedPassword = await bcrypt.hash(password, 10)
+  const updated = await prisma.user.update({
+    where: { id },
+    data: { password: hashedPassword, updateBy: 'system' },
+  })
+  logger.info({ id, operatorId }, '重置用户密码')
+  return toVO(updated)
+}
+
 export const userService = {
   list,
   getById,
@@ -145,4 +161,5 @@ export const userService = {
   update,
   remove,
   changeRole,
+  resetPassword,
 }
