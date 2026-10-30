@@ -35,11 +35,16 @@ export const registerSchema = z.object({
 
 /**
  * 刷新 token 参数 schema
+ * - 新版前端: refresh token 在 HttpOnly Cookie 中, body 可为空
+ * - 旧客户端/服务端调用: 仍兼容 body.refreshToken
  */
 export const refreshSchema = z.object({
-  body: z.object({
-    refreshToken: z.string().min(1, 'refreshToken 不能为空'),
-  }),
+  body: z
+    .object({
+      refreshToken: z.string().min(1).optional(),
+    })
+    .optional()
+    .default({}),
 })
 
 /**

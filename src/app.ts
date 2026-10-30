@@ -18,8 +18,10 @@ import { requestLogger } from './middleware/request-logger'
 import { authMiddleware } from './middleware/auth'
 import { tenantContext } from './middleware/tenant'
 import { startBlacklistGc } from './utils/token-blacklist'
+import { startOnlineSync } from './utils/online-tracker'
 import { globalRateLimit } from './middleware/rate-limit'
 import { operationLogger } from './middleware/operation-logger'
+import { metricsMiddleware } from './middleware/metrics'
 import { swaggerMiddleware } from './middleware/swagger'
 
 // 导入路由模块
@@ -49,6 +51,7 @@ import alertRoutes from './modules/alert/alert.routes'
 import reportRoutes from './modules/report/report.routes'
 import lineageRoutes from './modules/lineage/lineage.routes'
 import usageRoutes from './modules/usage/usage.routes'
+import metricsRoutes from './modules/metrics/metrics.routes'
 import fs from 'fs'
 import path from 'path'
 
@@ -65,6 +68,9 @@ app.use(errorHandler)
 
 // 2. 请求日志 + traceId (结构化日志, 替代 koa-logger)
 app.use(requestLogger)
+
+// 2.1 指标采集 (请求计数 / 耗时直方图, 端点 GET /metrics)
+app.use(metricsMiddleware)
 
 // 2.5 安全响应头 (Helmet: HSTS / CSP / X-Frame-Options / nosniff 等)
 app.use(
@@ -120,7 +126,7 @@ app.use(
       return ''
     },
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Trace-Id'],
+    allowHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Trace-Id', 'X-CSRF-Token'],
     exposeHeaders: ['X-Trace-Id'],
     credentials: true,
     maxAge: 86400,
@@ -214,8 +220,12 @@ app.use(lineageRoutes.routes()).use(lineageRoutes.allowedMethods())
 // 使用分析 (看板打开埋点统计)
 app.use(usageRoutes.routes()).use(usageRoutes.allowedMethods())
 
-// 14. 启动 Token 黑名单后台清理 GC
+// Prometheus 指标端点 (GET /metrics, 无需认证)
+app.use(metricsRoutes.routes()).use(metricsRoutes.allowedMethods())
+
+// 14. 启动 Token 黑名单 GC 与在线用户快照同步
 startBlacklistGc()
+startOnlineSync()
 
 /**
  * 根路由 - 健康检查

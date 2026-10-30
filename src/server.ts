@@ -10,6 +10,7 @@ import app from './app'
 import { config } from './config'
 import { prisma } from './config/prisma'
 import logger from './utils/logger'
+import { initRedis, closeRedis } from './utils/redis'
 import { startScheduler, stopScheduler } from './utils/scheduler'
 
 /**
@@ -21,6 +22,9 @@ async function startServer(): Promise<void> {
     logger.info('正在连接数据库...')
     await prisma.$connect()
     logger.info('数据库连接成功')
+
+    // 1.5 初始化 Redis (可选, 失败不阻塞启动, 自动回退进程内实现)
+    await initRedis()
 
     // 2. 启动 HTTP 服务
     const server = app.listen(config.port, () => {
@@ -36,6 +40,7 @@ async function startServer(): Promise<void> {
       logger.info({ signal }, '收到关闭信号,正在关闭服务...')
       stopScheduler()
       server.close()
+      await closeRedis()
       await prisma.$disconnect()
       logger.info('服务已关闭')
       process.exit(0)

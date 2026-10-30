@@ -1,21 +1,19 @@
 /**
  * ============================================================================
- * BI 低代码平台 - Token 黑名单 (内存实现, 无 Redis)
+ * BI 低代码平台 - Token 黑名单 (L1 内存 + L2 Redis)
  * ============================================================================
  * 设计说明:
- *   - 不引入 Redis 等外部依赖 (保持项目技术栈不变), 使用内存 Map 存储黑名单
- *   - 每个 token 记录过期时间戳, 启动后台定时清理 (默认每 30 秒)
+ *   - Redis 就绪: 黑名单写入 Redis 并带 TTL (随 token 过期自动清理), 多实例共享
+ *   - Redis 不可用: 回退进程内 Map, 与旧行为一致
+ *   - 本地 Map 同时作为写缓存: 本进程拉黑的 token 立即生效, 无需等待 Redis 往返
  *   - 黑名单仅针对"仍未过期但被主动作废"的 token (登出 / 改密码 / 管理员踢人)
  *   - 已经过期的 token 由 JWT verifyToken 自动拒绝, 无需入黑名单
- *
- * 容量与性能说明:
- *   - 单实例: 千万用户级以下的活跃 token 可直接存内存 (每条 ~150 字节,
- *     10 万条仅 ~15MB); 定期清过期保证集合不会无限膨胀
- *   - 多实例横向扩容: 建议后续上 Redis 广播黑名单 (此 API 保持不变即可平滑迁移)
  * ============================================================================
  */
 
+import { config } from '../config'
 import logger from './logger'
+import { getRedis } from './redis'
 
 /** 黑名单条目: key = token (或 jti), value = 过期时间戳 (毫秒) */
 const blacklist = new Map<string, number>()
@@ -23,33 +21,62 @@ const blacklist = new Map<string, number>()
 /** 后台清理周期 (毫秒) */
 const CLEANUP_INTERVAL_MS = 30 * 1000
 
+/** 最长保留时间: 防止异常调用导致内存/Redis 无限膨胀 */
+const MAX_TTL_MS = 24 * 60 * 60 * 1000
+
+let redisWarned = false
+function warnRedisOnce(err: unknown, action: string): void {
+  if (redisWarned) return
+  redisWarned = true
+  logger.warn({ err, action }, 'Token 黑名单 Redis 操作失败, 仅使用进程内黑名单')
+}
+
+function redisKey(token: string): string {
+  return `${config.redisKeyPrefix}token:bl:${token}`
+}
+
 /**
  * 判断 token 是否被拉黑 (黑名单中且未过期)
+ * Redis 就绪时以 Redis 为准, 保证多实例一致
  */
-export function isTokenBlacklisted(token: string): boolean {
+export async function isTokenBlacklisted(token: string): Promise<boolean> {
   if (!token) return false
+
   const expireAt = blacklist.get(token)
-  if (expireAt === undefined) return false
-  if (expireAt <= Date.now()) {
-    // 到达过期时间后可从集合中移除
+  if (expireAt !== undefined) {
+    if (expireAt > Date.now()) return true
     blacklist.delete(token)
+  }
+
+  const redis = getRedis()
+  if (!redis) return false
+  try {
+    return (await redis.exists(redisKey(token))) === 1
+  } catch (err) {
+    warnRedisOnce(err, 'exists')
     return false
   }
-  return true
 }
 
 /**
  * 把 token 加入黑名单
  * @param token 完整 JWT 字符串
  * @param expireAtMs 过期时间戳 (毫秒), 默认当前时间 + 24 小时兜底
- *   调用方应传入 JWT 自身的 exp * 1000 (如果能拿到), 以便尽早被 gc 掉
+ *   调用方应传入 JWT 自身的 exp * 1000 (如果能拿到), 以便尽早被清理
  */
 export function blacklistToken(token: string, expireAtMs?: number): void {
   if (!token) return
-  const expire = expireAtMs ?? Date.now() + 24 * 60 * 60 * 1000
-  // 兜底: 超过 24h 的也只留 24h, 避免异常调用导致内存泄漏
-  const safeExpire = Math.min(expire, Date.now() + 24 * 60 * 60 * 1000)
-  blacklist.set(token, safeExpire)
+  const now = Date.now()
+  const expire = Math.min(expireAtMs ?? now + MAX_TTL_MS, now + MAX_TTL_MS)
+  if (expire <= now) return // 已过期, JWT 校验本身会拒绝
+
+  blacklist.set(token, expire)
+
+  const redis = getRedis()
+  if (!redis) return
+  redis.set(redisKey(token), '1', 'PX', Math.max(1, expire - now)).catch((err) => {
+    warnRedisOnce(err, 'set')
+  })
 }
 
 /**
@@ -61,6 +88,7 @@ export function blacklistTokens(entries: Array<{ token: string; expireAtMs?: num
 
 /**
  * 手动清理所有已过期的黑名单条目 (也被定时器周期执行)
+ * Redis 条目由 TTL 自动过期, 无需在此处理
  */
 export function purgeExpired(): number {
   let removed = 0
@@ -79,7 +107,7 @@ export function purgeExpired(): number {
 }
 
 /**
- * 当前黑名单大小 (用于监控 / debug)
+ * 当前黑名单大小 (仅本进程内存条目, 用于监控 / debug)
  */
 export function blacklistSize(): number {
   return blacklist.size

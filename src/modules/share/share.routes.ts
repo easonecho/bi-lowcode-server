@@ -4,9 +4,14 @@
  * - 公开访问: GET/POST /api/public/dashboards/:token (无需登录)
  */
 import Router from '@koa/router'
+import type { Context, Next } from 'koa'
 import { ResponseUtil } from '../../utils/response'
 import { validate, idParamSchema } from '../../middleware/validate'
 import { requirePermission } from '../../middleware/role'
+import { shareRateLimit, sharePasswordRateLimit } from '../../middleware/rate-limit'
+import { getClientIp } from '../../utils/ip'
+import logger from '../../utils/logger'
+import { ErrorCode } from '../../constants/error-code'
 import {
   createShareSchema,
   publicDatasetExecuteSchema,
@@ -15,6 +20,27 @@ import {
   verifyShareSchema,
 } from './share.dto'
 import { shareService } from './share.service'
+
+/** 公开分享响应禁止缓存: 防止密码保护的看板内容被代理/CDN 缓存 */
+const publicNoStore = async (ctx: Context, next: Next): Promise<void> => {
+  ctx.set('Cache-Control', 'no-store')
+  await next()
+}
+
+/** 分享密码校验失败审计 (不记录密码本身, 仅记录 token 前缀与来源 IP) */
+function logPasswordFailure(ctx: any, err: unknown): void {
+  if ((err as { code?: number })?.code === ErrorCode.DASHBOARD_SHARE_PASSWORD_INVALID) {
+    logger.warn(
+      {
+        module: 'share',
+        action: 'password',
+        token: String(ctx.params.token || '').slice(0, 12),
+        ip: getClientIp(ctx),
+      },
+      '分享密码校验失败',
+    )
+  }
+}
 
 const router = new Router()
 
@@ -53,58 +79,89 @@ router.delete(
 
 // ========== 公开访问 (无需登录) ==========
 
-router.get('/api/public/dashboards/:token', validate(publicShareSchema), async (ctx) => {
-  try {
-    ctx.body = ResponseUtil.success(
-      await shareService.getPublicDashboard(ctx.params.token as string),
-    )
-  } catch (e: any) {
-    if (e?.statusCode === 400 && e?.code === 50005) {
-      ctx.status = 200
-      ctx.body = { code: 0, message: 'success', data: { passwordRequired: true } }
-      return
+router.get(
+  '/api/public/dashboards/:token',
+  publicNoStore,
+  shareRateLimit,
+  validate(publicShareSchema),
+  async (ctx) => {
+    try {
+      ctx.body = ResponseUtil.success(
+        await shareService.getPublicDashboard(ctx.params.token as string),
+      )
+    } catch (e: any) {
+      if (e?.statusCode === 400 && e?.code === 50005) {
+        ctx.status = 200
+        ctx.body = { code: 0, message: 'success', data: { passwordRequired: true } }
+        return
+      }
+      throw e
     }
-    throw e
-  }
-})
+  },
+)
 
-router.post('/api/public/dashboards/:token', validate(verifyShareSchema), async (ctx) => {
-  const body = ctx.request.body as { password?: string }
-  ctx.body = ResponseUtil.success(
-    await shareService.getPublicDashboard(ctx.params.token as string, body?.password),
-  )
-})
+router.post(
+  '/api/public/dashboards/:token',
+  publicNoStore,
+  sharePasswordRateLimit,
+  validate(verifyShareSchema),
+  async (ctx) => {
+    const body = ctx.request.body as { password?: string }
+    try {
+      ctx.body = ResponseUtil.success(
+        await shareService.getPublicDashboard(ctx.params.token as string, body?.password),
+      )
+    } catch (e) {
+      logPasswordFailure(ctx, e)
+      throw e
+    }
+  },
+)
 
 /** 公开数据集取数 (分享页/嵌入页图表渲染, 匿名) */
 router.post(
   '/api/public/dashboards/:token/datasets/:datasetId/execute',
+  publicNoStore,
+  shareRateLimit,
   validate(publicDatasetExecuteSchema),
   async (ctx) => {
     const body = ctx.request.body as { password?: string; limit?: number }
-    ctx.body = ResponseUtil.success(
-      await shareService.executePublicDataset(
-        ctx.params.token as string,
-        Number(ctx.params.datasetId),
-        { password: body?.password, limit: body?.limit },
-      ),
-    )
+    try {
+      ctx.body = ResponseUtil.success(
+        await shareService.executePublicDataset(
+          ctx.params.token as string,
+          Number(ctx.params.datasetId),
+          { password: body?.password, limit: body?.limit },
+        ),
+      )
+    } catch (e) {
+      logPasswordFailure(ctx, e)
+      throw e
+    }
   },
 )
 
 /** 公开数据集聚合查询 (分享页/嵌入页图表渲染, 匿名) */
 router.post(
   '/api/public/dashboards/:token/datasets/:datasetId/query',
+  publicNoStore,
+  sharePasswordRateLimit,
   validate(publicDatasetQuerySchema),
   async (ctx) => {
     const body = ctx.request.body as { password?: string } & Record<string, unknown>
     const { password, ...spec } = body
-    ctx.body = ResponseUtil.success(
-      await shareService.queryPublicDataset(
-        ctx.params.token as string,
-        Number(ctx.params.datasetId),
-        { password, spec: spec as any },
-      ),
-    )
+    try {
+      ctx.body = ResponseUtil.success(
+        await shareService.queryPublicDataset(
+          ctx.params.token as string,
+          Number(ctx.params.datasetId),
+          { password, spec: spec as any },
+        ),
+      )
+    } catch (e) {
+      logPasswordFailure(ctx, e)
+      throw e
+    }
   },
 )
 

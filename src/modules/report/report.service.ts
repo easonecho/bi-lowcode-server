@@ -20,6 +20,7 @@ import { matchCron, isSameMinute } from '../../utils/cron'
 import { formatReportTitle, truncateRows } from '../../utils/report-format'
 import { datasetService } from '../dataset/dataset.service'
 import logger from '../../utils/logger'
+import { recordSchedulerFailure } from '../../utils/metrics'
 import type {
   CreateSubscriptionInput,
   UpdateSubscriptionInput,
@@ -308,7 +309,16 @@ async function executeReport(subscription: any, now: Date) {
   } catch (e) {
     status = 'failed'
     message = e instanceof Error ? e.message : '报表生成失败'
-    logger.error({ subscriptionId: subscription.id, err: e }, '报表生成失败')
+    logger.error(
+      {
+        module: 'report',
+        action: 'generate',
+        subscriptionId: subscription.id,
+        reason: message,
+        err: e,
+      },
+      '报表生成失败',
+    )
   }
 
   // Webhook 推送 (仅成功且渠道为 webhook)
@@ -378,7 +388,17 @@ export async function evaluateDueReportSubscriptions(now: Date = new Date()): Pr
     try {
       await executeReport(subscription, now)
     } catch (e) {
-      logger.error({ subscriptionId: subscription.id, err: e }, '定时报表执行失败')
+      recordSchedulerFailure('report')
+      logger.error(
+        {
+          module: 'report',
+          action: 'deliver',
+          subscriptionId: subscription.id,
+          reason: e instanceof Error ? e.message : String(e),
+          err: e,
+        },
+        '定时报表执行失败',
+      )
     }
   }
 }

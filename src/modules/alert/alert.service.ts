@@ -19,6 +19,7 @@ import { matchCron, isSameMinute } from '../../utils/cron'
 import { aggregateRows, compareValue } from '../../utils/alert-metrics'
 import { datasetService } from '../dataset/dataset.service'
 import logger from '../../utils/logger'
+import { recordSchedulerFailure } from '../../utils/metrics'
 import type { CreateAlertRuleInput, UpdateAlertRuleInput, ListAlertEventsQuery } from './alert.dto'
 
 const AGGREGATE_LABELS: Record<string, string> = {
@@ -263,7 +264,18 @@ export async function evaluateDueAlertRules(now: Date = new Date()): Promise<voi
     try {
       await executeRuleEvaluation(rule, now)
     } catch (e) {
-      logger.error({ ruleId: rule.id, err: e }, '告警规则评估失败')
+      recordSchedulerFailure('alert')
+      logger.error(
+        {
+          module: 'alert',
+          action: 'evaluate',
+          ruleId: rule.id,
+          ruleName: rule.name,
+          reason: e instanceof Error ? e.message : String(e),
+          err: e,
+        },
+        '告警规则评估失败',
+      )
     }
   }
 }

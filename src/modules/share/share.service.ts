@@ -47,7 +47,7 @@ export async function createShare(
   await ensureDataScope(d)
 
   const token = generateShareToken()
-  const hashedPassword = opts.password ? bcrypt.hashSync(opts.password, 10) : null
+  const hashedPassword = opts.password ? await bcrypt.hash(opts.password, 10) : null
   const expiresAt = opts.expiresInHours
     ? new Date(Date.now() + opts.expiresInHours * 3600 * 1000)
     : null
@@ -107,7 +107,7 @@ async function loadSharedDashboard(token: string, password?: string) {
     if (!password) {
       throw new BizException(ErrorCode.DASHBOARD_SHARE_PASSWORD_REQUIRED, '请输入访问密码')
     }
-    if (!bcrypt.compareSync(password, d.sharePassword)) {
+    if (!(await bcrypt.compare(password, d.sharePassword))) {
       throw new BizException(ErrorCode.DASHBOARD_SHARE_PASSWORD_INVALID, '访问密码错误')
     }
   }

@@ -24,6 +24,16 @@ import {
 import { authService } from './auth.service'
 import { loginRateLimit, registerRateLimit, refreshRateLimit } from '../../middleware/rate-limit'
 import { trackOnlineUser, removeOnlineUser } from '../../utils/online-tracker'
+import {
+  setAuthCookies,
+  clearAuthCookies,
+  getRefreshCookie,
+  generateCsrfToken,
+  verifyCsrf,
+} from '../../utils/auth-cookies'
+import { BizException } from '../../utils/biz-error'
+import logger from '../../utils/logger'
+import { recordLoginFailure } from '../../utils/metrics'
 
 const router = new Router({ prefix: '/api/auth' })
 
@@ -32,7 +42,23 @@ const router = new Router({ prefix: '/api/auth' })
  * 用户登录接口 (公开接口, 无需认证)
  */
 router.post('/login', loginRateLimit, validate(loginSchema), async (ctx) => {
-  const result = await authService.login(ctx.request.body as LoginInput)
+  const input = ctx.request.body as LoginInput
+  const result = await authService.login(input).catch((err: any) => {
+    const code = err?.code ?? 'unknown'
+    recordLoginFailure(code)
+    logger.warn(
+      {
+        module: 'auth',
+        action: 'login',
+        reason: err instanceof Error ? err.message : String(err),
+        code,
+        username: input.username,
+        ip: getClientIp(ctx),
+      },
+      '登录失败',
+    )
+    throw err
+  })
   // 登录成功后加入在线用户表 (P2-4)
   trackOnlineUser(
     {
@@ -45,6 +71,9 @@ router.post('/login', loginRateLimit, validate(loginSchema), async (ctx) => {
     },
     getClientIp(ctx),
   )
+  // 下发 HttpOnly refresh Cookie + CSRF 双提交 Cookie
+  // 响应体仍返回 refreshToken 以兼容旧客户端/移动端; 新版前端不再持久化它
+  setAuthCookies(ctx, result.refreshToken, generateCsrfToken())
   ctx.body = ResponseUtil.success(result, '登录成功')
 })
 
@@ -65,6 +94,7 @@ router.post('/register', registerRateLimit, validate(registerSchema), async (ctx
     },
     getClientIp(ctx),
   )
+  setAuthCookies(ctx, result.refreshToken, generateCsrfToken())
   ctx.body = ResponseUtil.success(result, '注册成功')
 })
 
@@ -80,30 +110,52 @@ router.get('/profile', async (ctx) => {
 
 /**
  * POST /api/auth/refresh
- * 使用 refresh token 换取新的 access + refresh token (公开接口, 无需 Bearer access)
- * 但仍经过 authMiddleware 吗? → 不在 publicPaths 中所以会 401.
- * 所以使用单独的公开路由前缀处理: 直接取 body.refreshToken 验证, 不走 Bearer.
+ * 用 refresh token 换取新的 token pair
+ * - 优先使用 HttpOnly Cookie 中的 refresh token (新版前端), 此时强制 CSRF 双提交校验
+ * - 回退到 body.refreshToken (旧客户端/移动端), body 凭据不会被浏览器自动携带, 无需 CSRF
  */
 router.post('/refresh', refreshRateLimit, validate(refreshSchema), async (ctx) => {
-  // authMiddleware 对非 public 路径强制要求 Bearer access,
-  // 但 refresh 接口只需要 refresh token.
-  // 故在 authMiddleware 中需把 /api/auth/refresh 加到 publicPaths.
-  const body = ctx.request.body as RefreshInput
-  const result = await authService.refreshToken(body.refreshToken)
+  const body = (ctx.request.body || {}) as RefreshInput
+  const cookieRefresh = getRefreshCookie(ctx)
+
+  let refresh: string | undefined
+  if (cookieRefresh) {
+    if (!verifyCsrf(ctx)) {
+      throw BizException.forbidden('CSRF 校验失败，请刷新页面后重试')
+    }
+    refresh = cookieRefresh
+  } else {
+    refresh = body.refreshToken
+  }
+  if (!refresh) {
+    throw BizException.paramError('缺少 refreshToken')
+  }
+
+  let result
+  try {
+    result = await authService.refreshToken(refresh)
+  } catch (err) {
+    // Cookie 凭据失效: 立即清除, 避免前端反复静默刷新
+    if (cookieRefresh) clearAuthCookies(ctx)
+    throw err
+  }
+
+  // Token Rotation: 重新下发 refresh Cookie 与新的 CSRF 令牌
+  setAuthCookies(ctx, result.refreshToken, generateCsrfToken())
   ctx.body = ResponseUtil.success(result, '刷新成功')
 })
 
 /**
  * POST /api/auth/logout
  * 登出: 把 access token + refresh token 加入黑名单 (双保险)
- * 需要已认证 (走 authMiddleware) 以便从 ctx.state.user 提取信息;
- * access token 来自 Authorization 头, refresh token 来自请求体 (前端可选传)
+ * refresh token 优先取 Cookie, 回退请求体; 无论成败都清除认证 Cookie
  */
 router.post('/logout', validate(logoutSchema), async (ctx) => {
   const authHeader = ctx.headers.authorization
   const accessToken = authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : undefined
   const body = (ctx.request.body || {}) as any
-  authService.logout(accessToken, body.refreshToken)
+  authService.logout(accessToken, body.refreshToken || getRefreshCookie(ctx))
+  clearAuthCookies(ctx)
   // 登出后从在线表移除 (P2-4)
   const payload = ctx.state.user as JwtPayload
   if (payload?.userId) {

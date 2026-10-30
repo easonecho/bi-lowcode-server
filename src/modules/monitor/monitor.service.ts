@@ -6,6 +6,7 @@
  */
 import { prisma } from '../../config/prisma'
 import { getOnlineUsers, kickUser, getOnlineCount } from '../../utils/online-tracker'
+import { getMetricsSnapshot, type MetricsSnapshot } from '../../utils/metrics'
 import { getTenantId } from '../../utils/request-context'
 
 /** 系统统计概览 */
@@ -56,7 +57,7 @@ export function listOnlineUsers() {
 }
 
 /** 强制踢人下线 */
-export function forceLogout(userId: number): boolean {
+export async function forceLogout(userId: number): Promise<boolean> {
   return kickUser(userId)
 }
 
@@ -72,9 +73,15 @@ export function getProcessMemory() {
   }
 }
 
+/** 运行指标摘要 (请求量/耗时/失败指标, 供系统监控页展示) */
+export function getRuntimeMetrics(): MetricsSnapshot {
+  return getMetricsSnapshot()
+}
+
 export const monitorService = {
   getSystemStats,
   listOnlineUsers,
   forceLogout,
   getProcessMemory,
+  getRuntimeMetrics,
 }

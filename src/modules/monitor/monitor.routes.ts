@@ -16,7 +16,7 @@ router.get('/stats', requireAdmin, async (ctx) => {
 
 /** GET /api/monitor/online - 在线用户列表 */
 router.get('/online', requireAdmin, async (ctx) => {
-  ctx.body = ResponseUtil.success(monitorService.listOnlineUsers())
+  ctx.body = ResponseUtil.success(await monitorService.listOnlineUsers())
 })
 
 /** GET /api/monitor/memory - 进程内存信息 */
@@ -24,9 +24,14 @@ router.get('/memory', requireAdmin, async (ctx) => {
   ctx.body = ResponseUtil.success(monitorService.getProcessMemory())
 })
 
+/** GET /api/monitor/metrics - 运行指标摘要 (请求量/耗时/登录失败/导出失败/调度失败) */
+router.get('/metrics', requireAdmin, async (ctx) => {
+  ctx.body = ResponseUtil.success(monitorService.getRuntimeMetrics())
+})
+
 /** DELETE /api/monitor/online/:userId - 强制踢人 */
 router.delete('/online/:userId', requireAdmin, validate(idParamSchema), async (ctx) => {
-  const ok = monitorService.forceLogout(Number(ctx.params.userId))
+  const ok = await monitorService.forceLogout(Number(ctx.params.userId))
   ctx.body = ResponseUtil.success({ kicked: ok }, ok ? '踢出成功' : '用户不在线')
 })
 

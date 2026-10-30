@@ -7,7 +7,9 @@
  * ============================================================================
  */
 
+import { config } from '../config'
 import logger from './logger'
+import { getRedis } from './redis'
 
 interface CacheEntry<V> {
   value: V
@@ -100,10 +102,10 @@ class LruTtlCache<K, V> {
   }
 }
 
-export const datasetQueryCache = new LruTtlCache<
-  string,
-  { columns: string[]; rows: any[]; rowCount: number }
->({
+/** 数据集查询结果缓存结构 */
+export type DatasetQueryResult = { columns: string[]; rows: any[]; rowCount: number }
+
+export const datasetQueryCache = new LruTtlCache<string, DatasetQueryResult>({
   maxSize: 300,
   defaultTtlMs: 5 * 60 * 1000,
   name: 'DatasetQueryCache',
@@ -113,8 +115,80 @@ export function buildDatasetCacheKey(tenantId: number, datasetId: number, limit?
   return `ds:${tenantId}:${datasetId}:${limit ?? 'nolimit'}`
 }
 
+/** Redis 全局缓存 key (与内存 key 隔离前缀) */
+function redisCacheKey(cacheKey: string): string {
+  return `${config.redisKeyPrefix}cache:${cacheKey}`
+}
+
+/**
+ * 读取数据集缓存: 先 L1 本地, 未命中时查 L2 Redis 并回填 L1
+ * Redis 不可用或异常时等价于纯本地缓存
+ */
+export async function getDatasetCache(cacheKey: string): Promise<DatasetQueryResult | undefined> {
+  const local = datasetQueryCache.get(cacheKey)
+  if (local) return local
+
+  const redis = getRedis()
+  if (!redis) return undefined
+
+  try {
+    const raw = await redis.get(redisCacheKey(cacheKey))
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw) as DatasetQueryResult
+    // 回填 L1, TTL 使用默认值; L2 自身 TTL 由写入时控制
+    datasetQueryCache.set(cacheKey, parsed)
+    logger.debug({ cacheKey }, '数据集缓存 L2 命中并回填 L1')
+    return parsed
+  } catch (err) {
+    logger.warn({ err, cacheKey }, 'Redis 缓存读取失败, 仅使用 L1')
+    return undefined
+  }
+}
+
+/**
+ * 写入数据集缓存: L1 同步写入, L2 异步写入 (失败不影响主流程)
+ */
+export function setDatasetCache(cacheKey: string, value: DatasetQueryResult, ttlMs: number): void {
+  datasetQueryCache.set(cacheKey, value, ttlMs)
+
+  const redis = getRedis()
+  if (!redis) return
+  redis.set(redisCacheKey(cacheKey), JSON.stringify(value), 'PX', ttlMs).catch((err) => {
+    logger.warn({ err, cacheKey }, 'Redis 缓存写入失败, 仅保留 L1')
+  })
+}
+
+/**
+ * 失效数据集缓存: 同步清 L1, 异步清理 L2 (不阻塞调用方)
+ */
 export function invalidateDatasetCache(tenantId: number, datasetId: number): number {
-  return datasetQueryCache.deleteByPrefix(`ds:${tenantId}:${datasetId}:`)
+  const prefix = `ds:${tenantId}:${datasetId}:`
+  const count = datasetQueryCache.deleteByPrefix(prefix)
+
+  const redis = getRedis()
+  if (redis) {
+    void clearRedisByPrefix(`${config.redisKeyPrefix}cache:${prefix}`).catch(() => {
+      // clearRedisByPrefix 内部已记录日志
+    })
+  }
+  return count
+}
+
+/** 按前缀扫描删除 Redis 缓存 (SCAN 避免阻塞) */
+async function clearRedisByPrefix(matchPattern: string): Promise<void> {
+  const redis = getRedis()
+  if (!redis) return
+  try {
+    let cursor = '0'
+    do {
+      const [next, keys] = await redis.scan(cursor, 'MATCH', `${matchPattern}*`, 'COUNT', 200)
+      cursor = next
+      if (keys.length > 0) await redis.del(...keys)
+    } while (cursor !== '0')
+    logger.debug({ matchPattern }, 'Redis 缓存前缀清理完成')
+  } catch (err) {
+    logger.warn({ err, matchPattern }, 'Redis 缓存前缀清理失败')
+  }
 }
 
 if (typeof setInterval !== 'undefined') {

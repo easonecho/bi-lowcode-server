@@ -7,7 +7,7 @@
  * 设计取舍:
  *   - 不依赖 node-cron/agenda 等第三方库, 减少依赖。
  *   - 仅支持标准 5 段 cron 表达式 (分 时 日 月 周)。
- *   - 单进程方案, 多实例场景需加分布式锁。
+ *   - 单进程 setInterval 驱动; 多实例通过 withLock('scheduler:tick') 保证每轮只有一方执行。
  *   - handler 为字符串, 仅记录日志表示执行了; 实际业务需注册 handler 注册表。
  * ============================================================================
  */
@@ -16,11 +16,17 @@ import logger from './logger'
 import { matchCron } from './cron'
 import { evaluateDueAlertRules } from '../modules/alert/alert.service'
 import { evaluateDueReportSubscriptions } from '../modules/report/report.service'
+import { runArchiveIfDue } from './archive-task'
+import { recordSchedulerFailure } from './metrics'
+import { withLock } from './distributed-lock'
 
 let timer: NodeJS.Timeout | null = null
 
-/** 检查并执行到期任务 */
-async function checkAndRun(): Promise<void> {
+/** 调度锁 TTL: 单轮执行超时后自动释放, 避免实例崩溃造成死锁 */
+const SCHEDULER_LOCK_TTL_MS = 5 * 60 * 1000
+
+/** 检查并执行到期任务 (实际执行体) */
+async function runTick(): Promise<void> {
   try {
     const tasks = await prisma.scheduledTask.findMany({
       where: { status: 1 },
@@ -39,19 +45,81 @@ async function checkAndRun(): Promise<void> {
           '定时任务自动执行',
         )
       } catch (e) {
-        logger.error({ taskId: task.id, err: e }, '定时任务执行失败')
+        recordSchedulerFailure('task')
+        logger.error(
+          {
+            module: 'scheduler',
+            action: 'run_task',
+            taskId: task.id,
+            handler: task.handler,
+            reason: e instanceof Error ? e.message : String(e),
+            err: e,
+          },
+          '定时任务执行失败',
+        )
       }
     }
 
     // 🔑 告警规则评估 (独立异常, 不影响定时任务调度)
-    await evaluateDueAlertRules(now).catch((e) => logger.error({ err: e }, '告警规则评估失败'))
+    await evaluateDueAlertRules(now).catch((e) => {
+      recordSchedulerFailure('alert')
+      logger.error(
+        {
+          module: 'scheduler',
+          action: 'evaluate_alert',
+          reason: e instanceof Error ? e.message : String(e),
+          err: e,
+        },
+        '告警规则评估失败',
+      )
+    })
 
     // 🔑 定时报表订阅生成 (独立异常, 不影响其他调度)
-    await evaluateDueReportSubscriptions(now).catch((e) =>
-      logger.error({ err: e }, '定时报表订阅执行失败'),
-    )
+    await evaluateDueReportSubscriptions(now).catch((e) => {
+      recordSchedulerFailure('report')
+      logger.error(
+        {
+          module: 'scheduler',
+          action: 'evaluate_report',
+          reason: e instanceof Error ? e.message : String(e),
+          err: e,
+        },
+        '定时报表订阅执行失败',
+      )
+    })
+
+    // 🔑 日志/事件表归档清理 (每日一次, 内部按保留期分批删除)
+    await runArchiveIfDue(now).catch((e) => {
+      recordSchedulerFailure('archive')
+      logger.error(
+        {
+          module: 'scheduler',
+          action: 'archive',
+          reason: e instanceof Error ? e.message : String(e),
+          err: e,
+        },
+        '历史数据归档任务异常',
+      )
+    })
   } catch (e) {
-    logger.error({ err: e }, '定时任务调度器检查失败')
+    recordSchedulerFailure('scheduler')
+    logger.error(
+      {
+        module: 'scheduler',
+        action: 'tick',
+        reason: e instanceof Error ? e.message : String(e),
+        err: e,
+      },
+      '定时任务调度器检查失败',
+    )
+  }
+}
+
+/** 检查并执行到期任务 (多实例通过分布式锁串行化) */
+async function checkAndRun(): Promise<void> {
+  const { acquired } = await withLock('scheduler:tick', SCHEDULER_LOCK_TTL_MS, runTick)
+  if (!acquired) {
+    logger.debug('未获得调度锁, 跳过本轮 (其他实例正在执行)')
   }
 }
 

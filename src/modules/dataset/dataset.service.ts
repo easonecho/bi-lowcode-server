@@ -41,7 +41,12 @@ import {
 } from '../../utils/column-permission'
 import { rowPermissionService } from './row-permission.service'
 import { columnPermissionService } from './column-permission.service'
-import { datasetQueryCache, buildDatasetCacheKey, invalidateDatasetCache } from '../../utils/cache'
+import {
+  buildDatasetCacheKey,
+  getDatasetCache,
+  invalidateDatasetCache,
+  setDatasetCache,
+} from '../../utils/cache'
 import {
   aggregateRows,
   assertIdentifier,
@@ -493,7 +498,7 @@ export async function execute(
   if (ds.type === 'file') {
     const cacheKey = `${buildDatasetCacheKey(tenantId, id, limit)}:u${cacheUserId}`
     if (ds.cacheEnabled) {
-      const cached = datasetQueryCache.get(cacheKey)
+      const cached = await getDatasetCache(cacheKey)
       if (cached) {
         logger.debug({ datasetId: id, limit, cacheKey }, '文件数据集缓存命中')
         return cached
@@ -529,7 +534,7 @@ export async function execute(
     if (ds.cacheEnabled) {
       const ttlMs = Math.max(0, ds.cacheTtl ?? 300) * 1000
       if (ttlMs > 0) {
-        datasetQueryCache.set(cacheKey, result, ttlMs)
+        setDatasetCache(cacheKey, result, ttlMs)
         logger.debug({ datasetId: id, limit, ttlMs }, '文件数据集缓存回填')
       }
     }
@@ -547,7 +552,7 @@ export async function execute(
   const hasDynamicParams =
     paramDefs.length > 0 && paramValues && Object.keys(paramValues).length > 0
   if (ds.cacheEnabled && !hasDynamicParams) {
-    const cached = datasetQueryCache.get(cacheKey)
+    const cached = await getDatasetCache(cacheKey)
     if (cached) {
       logger.debug({ datasetId: id, limit, cacheKey }, '数据集查询缓存命中')
       return cached
@@ -598,7 +603,7 @@ export async function execute(
     if (ds.cacheEnabled && !hasDynamicParams) {
       const ttlMs = Math.max(0, ds.cacheTtl ?? 300) * 1000
       if (ttlMs > 0) {
-        datasetQueryCache.set(cacheKey, result, ttlMs)
+        setDatasetCache(cacheKey, result, ttlMs)
         logger.debug({ datasetId: id, limit, ttlMs, cacheKey }, '数据集查询缓存回填')
       }
     }

@@ -23,6 +23,7 @@ const publicPaths = [
   '/api', // API 根路径
   '/api/health/live', // 存活检查
   '/api/health/ready', // 就绪检查
+  '/metrics', // Prometheus 指标抓取端点
   '/api/public/dashboards/.+', // 公开看板分享访问
   '/uploads/.*', // 静态素材文件访问 (图片/视频/装饰)
 ]
@@ -63,7 +64,7 @@ export async function authMiddleware(ctx: Context, next: Next): Promise<void> {
     return
   }
   // access token 黑名单校验 (主动登出 / 踢人的场景)
-  if (isTokenBlacklisted(token)) {
+  if (await isTokenBlacklisted(token)) {
     ctx.status = 401
     ctx.body = { code: 401, message: 'Token 已被作废，请重新登录', data: undefined }
     return

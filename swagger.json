@@ -2950,6 +2950,25 @@
         ]
       }
     },
+    "/api/monitor/metrics": {
+      "get": {
+        "description": "由路由扫描自动收录；请求体 / 响应结构尚未补充文档，接入时可参考 DTO 定义。",
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "GET /api/monitor/metrics",
+        "tags": [
+          "系统监控"
+        ]
+      }
+    },
     "/api/monitor/online": {
       "get": {
         "description": "由路由扫描自动收录；请求体 / 响应结构尚未补充文档，接入时可参考 DTO 定义。",
@@ -4119,6 +4138,25 @@
         "summary": "修改用户角色",
         "tags": [
           "用户管理"
+        ]
+      }
+    },
+    "/metrics": {
+      "get": {
+        "description": "由路由扫描自动收录；请求体 / 响应结构尚未补充文档，接入时可参考 DTO 定义。",
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "GET /metrics",
+        "tags": [
+          "运行指标"
         ]
       }
     }

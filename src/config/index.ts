@@ -48,6 +48,28 @@ export const config = {
 
   // 日志级别
   logLevel: optional('LOG_LEVEL', 'info'),
+
+  // 指标端点开关 (GET /metrics, 默认开启)
+  metricsEnabled: optional('METRICS_ENABLED', 'true').trim().toLowerCase() !== 'false',
+
+  // Redis 配置 (可选): 为空则限流/缓存/调度锁使用进程内实现
+  redisUrl: optional('REDIS_URL', '').trim(),
+  redisKeyPrefix: optional('REDIS_KEY_PREFIX', 'bi:').trim() || 'bi:',
+
+  // 认证 Cookie 配置
+  // Secure 默认随 NODE_ENV: 生产环境强制 HTTPS; 本地 http 调试需显式 COOKIE_SECURE=false
+  cookieSecure:
+    optional('COOKIE_SECURE', '').trim() !== ''
+      ? optional('COOKIE_SECURE', '').trim().toLowerCase() === 'true'
+      : optional('NODE_ENV', 'development') === 'production',
+  // SameSite: 同站前后端用 lax; 跨站部署需 none (浏览器同时要求 Secure)
+  cookieSameSite: ((): 'lax' | 'strict' | 'none' => {
+    const raw = optional('COOKIE_SAME_SITE', 'lax').trim().toLowerCase()
+    if (raw === 'strict' || raw === 'none') return raw
+    return 'lax'
+  })(),
+  // refresh Cookie 有效期 (默认 7 天, 与 refresh token 默认有效期一致)
+  refreshCookieMaxAgeMs: parseInt(optional('REFRESH_COOKIE_MAX_AGE_MS', '604800000'), 10),
 }
 
 export type Config = typeof config

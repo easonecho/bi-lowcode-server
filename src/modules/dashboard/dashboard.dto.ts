@@ -43,6 +43,8 @@ export const updateDashboardSchema = idParamSchema.extend({
       status: z.coerce.number().int().min(0).max(1).optional(),
       isPublic: booleanParam,
       groupId: z.number().int().nullable().optional(), // P2-3: 移动到分组 (null=移出分组)
+      // 🔑 乐观锁：前端保存时携带加载/上次保存时的 version，不匹配则返回冲突
+      version: z.coerce.number().int().min(1).optional(),
     })
     .refine((d) => Object.keys(d).length > 0, '至少提供一个字段'),
 })

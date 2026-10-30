@@ -318,6 +318,7 @@ model Dashboard {
   thumbnail   String?  @db.Text                  // 缩略图快照 (PNG/JPEG data URL)
   status      Int      @default(1)               // 状态: 0=草稿, 1=已发布
   isPublic    Boolean  @default(false)           // 是否公开
+  version     Int      @default(1)               // 乐观锁版本号 (每次更新自增)
   groupId      Int?                               // 所属分组 ID (null=未分组)
   group        DashboardGroup? @relation(fields: [groupId], references: [id])
   shareToken     String?  @unique @db.VarChar(64)   // 分享令牌 (null=未分享)

@@ -257,7 +257,7 @@ export async function getProfile(userId: number): Promise<AuthUserResult & { rol
  */
 export async function refreshToken(refresh: string): Promise<RefreshResult> {
   // refresh token 拉黑校验 (用户登出/改密码/管理员踢人会把 refresh 加入黑名单)
-  if (isTokenBlacklisted(refresh)) {
+  if (await isTokenBlacklisted(refresh)) {
     throw BizException.unauthorized('Refresh Token 已被作废，请重新登录')
   }
 

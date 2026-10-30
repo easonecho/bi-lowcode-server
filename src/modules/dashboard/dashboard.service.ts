@@ -18,6 +18,32 @@ const commonInclude = {
   _count: { select: { charts: true } },
 }
 
+/**
+ * 🔑 列表页字段集合：与 commonInclude 等价，但显式排除 layout（整份画布 JSON）。
+ *   看板卡片只需要名称/描述/缩略图等摘要字段，列表响应体不再携带画布数据。
+ */
+const summarySelect = {
+  id: true,
+  name: true,
+  description: true,
+  thumbnail: true,
+  status: true,
+  isPublic: true,
+  groupId: true,
+  shareToken: true,
+  sharePassword: true,
+  shareExpiresAt: true,
+  creatorId: true,
+  tenantId: true,
+  createBy: true,
+  updateBy: true,
+  deleted: true,
+  createdAt: true,
+  updatedAt: true,
+  creator: { select: { id: true, username: true, nickname: true } },
+  _count: { select: { charts: true } },
+}
+
 const detailInclude = {
   ...commonInclude,
   charts: {
@@ -59,16 +85,15 @@ export async function list(q: {
   where.tenantId = getTenantId()
   Object.assign(where, await buildDataScopeWhere())
 
-  const include = q.userId
-    ? {
-        ...commonInclude,
-        favorites: { where: { userId: q.userId }, select: { id: true } },
-      }
-    : commonInclude
-
   return paginate(prisma.dashboard as any, {
     where,
-    include,
+    // 🔑 列表只返回摘要字段（不含 layout），避免响应体随画布规模膨胀
+    select: q.userId
+      ? {
+          ...summarySelect,
+          favorites: { where: { userId: q.userId }, select: { id: true } },
+        }
+      : summarySelect,
     orderBy: { createdAt: 'desc' },
     page,
     pageSize,
@@ -94,7 +119,22 @@ export async function create(input: CreateDashboardInput, creatorId: number) {
 
 export async function update(id: number, input: UpdateDashboardInput) {
   await getById(id)
-  return prisma.dashboard.update({ where: { id }, data: { ...input, updateBy: 'system' } as any })
+  const { version, ...data } = input
+  // 🔑 groupId 与 group 关系字段在 Prisma 类型上互斥，沿用原有的 any 断言
+  const updateData = { ...data, updateBy: 'system', version: { increment: 1 } } as any
+  // 🔑 乐观锁：带 version 时用 updateMany 原子校验并自增，避免并发覆盖
+  if (version !== undefined) {
+    const r = await prisma.dashboard.updateMany({
+      where: { id, version, deleted: false },
+      data: updateData,
+    })
+    if (r.count === 0) {
+      // 版本不匹配（或记录已被删除）：409 让前端决定覆盖还是刷新
+      throw new BizException(ErrorCode.DASHBOARD_VERSION_CONFLICT, undefined, 409)
+    }
+    return prisma.dashboard.findUnique({ where: { id } })
+  }
+  return prisma.dashboard.update({ where: { id }, data: updateData })
 }
 
 /**
