@@ -324,33 +324,24 @@ export const swaggerSpec = {
         responses: { 200: { description: '删除成功' } },
       },
     },
-    '/api/users/{id}/password': {
-      put: {
+    '/api/users/{id}/role': {
+      patch: {
         tags: ['用户管理'],
-        summary: '修改密码',
+        summary: '修改用户角色',
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
         requestBody: {
+          required: true,
           content: {
             'application/json': {
               schema: {
                 type: 'object',
-                required: ['newPassword'],
-                properties: {
-                  oldPassword: { type: 'string', description: '旧密码' },
-                  newPassword: { type: 'string', description: '新密码 (至少6位)' },
-                },
+                required: ['roleId'],
+                properties: { roleId: { type: 'integer', description: '角色ID' } },
               },
             },
           },
         },
-        responses: { 200: { description: '密码修改成功' } },
-      },
-    },
-    '/api/users/roles/all': {
-      get: {
-        tags: ['用户管理'],
-        summary: '获取所有角色',
-        responses: { 200: { description: '成功' } },
+        responses: { 200: { description: '修改成功' } },
       },
     },
     // ==================== 数据源管理 ====================
@@ -494,19 +485,23 @@ export const swaggerSpec = {
         responses: { 200: { description: '删除成功' } },
       },
     },
-    '/api/datasets/{id}/preview': {
+    '/api/datasets/preview': {
       post: {
         tags: ['数据集管理'],
-        summary: '预览数据集数据',
-        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        summary: '预览 SQL（无需已保存数据集）',
         requestBody: {
+          required: true,
           content: {
             'application/json': {
               schema: {
                 type: 'object',
+                required: ['datasourceId', 'sql'],
                 properties: {
+                  datasourceId: { type: 'integer', description: '数据源ID' },
+                  sql: { type: 'string', description: '只读 SQL' },
                   limit: { type: 'integer', default: 100 },
                   offset: { type: 'integer', default: 0 },
+                  params: { type: 'object', description: '参数化查询参数' },
                 },
               },
             },
@@ -626,14 +621,6 @@ export const swaggerSpec = {
         responses: { 200: { description: '创建成功' } },
       },
     },
-    '/api/charts/types/list': {
-      get: {
-        tags: ['图表管理'],
-        summary: '获取图表类型列表',
-        description: '获取所有支持的图表类型',
-        responses: { 200: { description: '成功' } },
-      },
-    },
     '/api/charts/{id}': {
       get: {
         tags: ['图表管理'],
@@ -683,10 +670,18 @@ export const swaggerSpec = {
         responses: { 200: { description: 'JSON文件下载' } },
       },
     },
-    '/api/export/chart/{id}/data': {
-      get: {
+    '/api/export/chart/{id}/csv': {
+      post: {
         tags: ['数据导出'],
-        summary: '导出图表数据',
+        summary: '导出图表数据为CSV',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: { description: 'CSV文件下载' } },
+      },
+    },
+    '/api/export/chart/{id}/json': {
+      post: {
+        tags: ['数据导出'],
+        summary: '导出图表数据为JSON',
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
         responses: { 200: { description: 'JSON文件下载' } },
       },

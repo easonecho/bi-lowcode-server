@@ -22,6 +22,15 @@ jobs:
     name: Lint / Typecheck / Test / Build
     runs-on: ubuntu-latest
 
+    # 配置模块要求这些环境变量必须存在 (缺失会启动即抛错)。
+    # 均为固定假值: 单测不连 MySQL/Redis, 只利用模块导入时的配置校验。
+    env:
+      NODE_ENV: test
+      DATABASE_URL: mysql://root:root@127.0.0.1:3306/bi_lowcode_test
+      JWT_SECRET: ci-only-jwt-secret-not-for-production
+      CRYPTO_KEY: 0000000000000000000000000000000000000000000000000000000000000000
+      CORS_ORIGIN: http://localhost:5173
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4

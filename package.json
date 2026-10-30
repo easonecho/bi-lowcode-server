@@ -16,6 +16,7 @@
     "prisma:status": "prisma migrate status",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
+    "openapi:export": "tsx src/tools/export-openapi.ts",
     "format": "prettier --write \"src/**/*.ts\" \"prisma/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\"",
     "prepare": "husky",
