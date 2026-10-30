@@ -48,6 +48,7 @@ export const ErrorCode = {
   DATASOURCE_HAS_DATASETS: 30003,
   DATASOURCE_CONNECT_FAILED: 30004,
   DATASOURCE_TYPE_NOT_SUPPORTED: 30005,
+  DATASOURCE_HOST_FORBIDDEN: 30006,
 
   // 数据集模块 4xxxx
   DATASET_NOT_FOUND: 40001,
@@ -63,6 +64,7 @@ export const ErrorCode = {
   DASHBOARD_SHARE_EXPIRED: 50004,
   DASHBOARD_SHARE_PASSWORD_REQUIRED: 50005,
   DASHBOARD_SHARE_PASSWORD_INVALID: 50006,
+  DASHBOARD_VERSION_CONFLICT: 50007, // 乐观锁冲突: 看板已被其他人修改
   // 仪表板分组 51xxx (P2-3)
   DASHBOARD_GROUP_NOT_FOUND: 51001,
   DASHBOARD_GROUP_NAME_EXISTS: 51002,
@@ -146,6 +148,7 @@ export const ErrorMessage: Record<number, string> = {
   [ErrorCode.DATASOURCE_HAS_DATASETS]: '该数据源下存在数据集，无法删除',
   [ErrorCode.DATASOURCE_CONNECT_FAILED]: '数据源连接失败',
   [ErrorCode.DATASOURCE_TYPE_NOT_SUPPORTED]: '不支持的数据源类型',
+  [ErrorCode.DATASOURCE_HOST_FORBIDDEN]: '数据源主机被安全策略拒绝',
 
   [ErrorCode.DATASET_NOT_FOUND]: '数据集不存在',
   [ErrorCode.DATASET_HAS_CHARTS]: '该数据集下存在图表，无法删除',
@@ -159,6 +162,7 @@ export const ErrorMessage: Record<number, string> = {
   [ErrorCode.DASHBOARD_SHARE_EXPIRED]: '分享链接已过期',
   [ErrorCode.DASHBOARD_SHARE_PASSWORD_REQUIRED]: '请输入访问密码',
   [ErrorCode.DASHBOARD_SHARE_PASSWORD_INVALID]: '访问密码错误',
+  [ErrorCode.DASHBOARD_VERSION_CONFLICT]: '看板已被其他人修改，请刷新后再试',
 
   [ErrorCode.DASHBOARD_GROUP_NOT_FOUND]: '仪表板分组不存在',
   [ErrorCode.DASHBOARD_GROUP_NAME_EXISTS]: '分组名称已存在',

@@ -28,6 +28,7 @@ import {
 import { paginate, parsePagination } from '../../utils/paginate'
 import { getTenantId, ensureTenantScope } from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
+import { assertSafeDbHost } from '../../utils/network-guard'
 import { CreateDatasourceInput, UpdateDatasourceInput } from './datasource.dto'
 
 /** 响应中携带的数据源信息 (已排除/屏蔽密码) */
@@ -156,6 +157,9 @@ export async function getById(id: number) {
  * P0 修复: 密码使用 AES-256-GCM 加密后保存
  */
 export async function create(input: CreateDatasourceInput, creatorId: number) {
+  // SSRF 防护: 落库前校验主机, 拒绝内网/保留地址 (不留脏数据)
+  await assertSafeDbHost(input.host)
+
   const encryptedPassword = encrypt(input.password)
 
   const ds = await prisma.datasource.create({
@@ -192,6 +196,11 @@ export async function update(id: number, input: UpdateDatasourceInput) {
   if (!existing) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
   ensureTenantScope(existing)
   await ensureDataScope(existing)
+
+  // SSRF 防护: 变更主机时校验新地址
+  if (input.host) {
+    await assertSafeDbHost(input.host)
+  }
 
   const data: any = { ...input, updateBy: 'system' }
 
@@ -243,6 +252,9 @@ export async function test(id: number) {
   await ensureDataScope(ds)
 
   const cfg = buildDsConfig(ds)
+
+  // SSRF 防护: 在 try 之外校验, 避免安全拒绝被误报为连接失败
+  await assertSafeDbHost(cfg.host)
 
   try {
     await testConnection({
@@ -346,6 +358,8 @@ export async function getDsConfigForQuery(id: number): Promise<DataSourceConfig>
   if (ds.deleted) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
   ensureTenantScope(ds)
   await ensureDataScope(ds)
+  // SSRF 防护: 查询路径执行前的核心防线 (db-pool 内部还有同步兜底)
+  await assertSafeDbHost(ds.host)
   return buildDsConfig(ds)
 }
 

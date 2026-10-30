@@ -21,6 +21,8 @@ import { decrypt } from './crypto'
 import { BizException } from './biz-error'
 import { ErrorCode } from '../constants/error-code'
 import logger from './logger'
+import { assertSafeDbHost, assertSafeDbHostSync } from './network-guard'
+import { assertReadOnlySql } from './sql-guard'
 
 /** 查询超时 (毫秒) */
 const QUERY_TIMEOUT = 30_000
@@ -297,6 +299,8 @@ function createAdapter(ds: DataSourceConfig): DbAdapter {
  * 历史兼容: 导出仍叫 getPool, 但返回 Adapter (内部调用方可按需要直接用 query)
  */
 export function getAdapter(ds: DataSourceConfig): DbAdapter {
+  // SSRF 纵深防御: 同步字面校验 (环回/内网 IP/危险主机名), DNS 级校验在异步入口
+  assertSafeDbHostSync(ds.host)
   let adapter = adapterCache.get(ds.id)
   if (!adapter) {
     adapter = createAdapter(ds)
@@ -329,6 +333,9 @@ export async function executeQuery<T = any>(
     values = undefined
   }
 
+  // SSRF 防护: 出站连接前校验主机 (含 DNS 解析, 结果缓存 5 分钟)
+  await assertSafeDbHost(ds.host)
+
   if (readonly) {
     assertReadonlyQuery(sql)
   }
@@ -348,6 +355,8 @@ export async function executeQuery<T = any>(
  * 测试数据源连接 (不缓存)
  */
 export async function testConnection(ds: Omit<DataSourceConfig, 'id'>): Promise<void> {
+  // SSRF 防护: 测试连接同样不允许触达内网/保留地址
+  await assertSafeDbHost(ds.host)
   switch (ds.type) {
     case 'mysql':
     case 'mysql2':
@@ -367,6 +376,7 @@ export async function testConnection(ds: Omit<DataSourceConfig, 'id'>): Promise<
  * 获取所有表名
  */
 export async function getTableNames(ds: DataSourceConfig): Promise<string[]> {
+  await assertSafeDbHost(ds.host)
   const adapter = getAdapter(ds)
   return adapter.listTables(ds.database)
 }
@@ -375,6 +385,7 @@ export async function getTableNames(ds: DataSourceConfig): Promise<string[]> {
  * 获取表字段结构
  */
 export async function getTableFields(ds: DataSourceConfig, table: string): Promise<TableField[]> {
+  await assertSafeDbHost(ds.host)
   const adapter = getAdapter(ds)
   return adapter.describeTable(ds.database, table)
 }
@@ -400,24 +411,12 @@ export async function releaseAllPools(): Promise<void> {
 }
 
 /**
- * 只读校验: 仅允许 SELECT / WITH 语句
- * 这个校验数据库无关, 放在出口统一做
+ * 只读校验: 委托给独立的 sql-guard 校验器
+ * 覆盖: 注释/字符串剥离、多语句、WITH...DELETE、SELECT INTO OUTFILE、
+ * CALL/PREPARE、GET_LOCK/SLEEP/LOAD_FILE 等绕过面 (详见 src/utils/sql-guard.ts)
  */
 function assertReadonlyQuery(sql: string): void {
-  const trimmed = sql.trim().toUpperCase()
-  const withoutComments = trimmed
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/--.*$/gm, '')
-    .trim()
-
-  if (!withoutComments.startsWith('SELECT') && !withoutComments.startsWith('WITH')) {
-    throw new BizException(ErrorCode.DATASET_SQL_NOT_READONLY)
-  }
-
-  const dangerous = /\b(INSERT|UPDATE|DELETE|DROP|TRUNCATE|ALTER|CREATE|GRANT|REVOKE|EXEC)\b/i
-  if (dangerous.test(withoutComments)) {
-    throw new BizException(ErrorCode.DATASET_SQL_NOT_READONLY)
-  }
+  assertReadOnlySql(sql)
 }
 
 /**

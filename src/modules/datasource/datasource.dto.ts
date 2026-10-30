@@ -6,8 +6,8 @@
  * ============================================================================
  */
 
-import { z } from 'zod';
-import { paginationSchema, idParamSchema } from '../../middleware/validate';
+import { z } from 'zod'
+import { paginationSchema, idParamSchema } from '../../middleware/validate'
 
 /**
  * 列表查询 schema
@@ -17,7 +17,7 @@ export const listDatasourceSchema = paginationSchema.extend({
   query: paginationSchema.shape.query.extend({
     type: z.enum(['mysql', 'postgresql', 'mongodb']).optional(),
   }),
-});
+})
 
 /**
  * 创建数据源 schema
@@ -26,8 +26,9 @@ export const listDatasourceSchema = paginationSchema.extend({
 export const createDatasourceSchema = z.object({
   body: z.object({
     name: z.string().min(1, '名称不能为空').max(100, '名称最多 100 字符'),
-    type: z.enum(['mysql', 'postgresql', 'mongodb'], {
+    type: z.enum(['mysql'], {
       required_error: '请选择数据源类型',
+      message: '当前仅支持 MySQL 数据源',
     }),
     host: z.string().min(1, '主机地址不能为空').max(255, '主机地址过长'),
     port: z.coerce.number().int().min(1, '端口最小 1').max(65535, '端口最大 65535'),
@@ -37,7 +38,7 @@ export const createDatasourceSchema = z.object({
     description: z.string().max(500, '描述最多 500 字符').optional(),
     options: z.record(z.unknown()).optional(),
   }),
-});
+})
 
 /**
  * 更新数据源 schema
@@ -59,8 +60,8 @@ export const updateDatasourceSchema = idParamSchema.extend({
     .refine((data) => Object.keys(data).length > 0, {
       message: '至少提供一个字段用于更新',
     }),
-});
+})
 
 /** 请求体类型 */
-export type CreateDatasourceInput = z.infer<typeof createDatasourceSchema>['body'];
-export type UpdateDatasourceInput = z.infer<typeof updateDatasourceSchema>['body'];
+export type CreateDatasourceInput = z.infer<typeof createDatasourceSchema>['body']
+export type UpdateDatasourceInput = z.infer<typeof updateDatasourceSchema>['body']
