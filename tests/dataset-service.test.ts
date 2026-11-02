@@ -19,6 +19,7 @@ const PUBLIC_METHODS = [
   'getExtractInfo',
   'extractDataset',
   'removeExtract',
+  'updateExtractRefresh',
   'validateCalcExpression',
 ] as const
 

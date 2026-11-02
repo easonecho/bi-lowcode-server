@@ -16,7 +16,12 @@
 import { list, getById, create, update, remove } from './dataset-crud.service'
 import { previewSql, execute, query } from './dataset-query.service'
 import { uploadFile, replaceFileData } from './dataset-file.service'
-import { getExtractInfo, extractDataset, removeExtract } from './dataset-extract.service'
+import {
+  getExtractInfo,
+  extractDataset,
+  removeExtract,
+  updateExtractRefresh,
+} from './dataset-extract.service'
 import { validateCalcExpression } from './dataset-helpers'
 
 export {
@@ -33,6 +38,7 @@ export {
   getExtractInfo,
   extractDataset,
   removeExtract,
+  updateExtractRefresh,
   validateCalcExpression,
 }
 
@@ -52,5 +58,6 @@ export const datasetService = {
   getExtractInfo,
   extractDataset,
   removeExtract,
+  updateExtractRefresh,
   validateCalcExpression,
 }

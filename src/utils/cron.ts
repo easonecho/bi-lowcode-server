@@ -44,6 +44,37 @@ export function matchCron(cron: string, date: Date): boolean {
   return match(min, m) && match(hour, h) && match(day, d) && match(month, mon) && match(weekday, w)
 }
 
+/** 各字段取值范围 (分 时 日 月 周) */
+const CRON_RANGES: [number, number][] = [
+  [0, 59],
+  [0, 23],
+  [1, 31],
+  [1, 12],
+  [0, 6],
+]
+
+/** 校验标准 5 段 cron 表达式结构与取值是否合法 */
+export function isValidCron(cron: string): boolean {
+  const parts = cron.trim().split(/\s+/)
+  if (parts.length !== 5) return false
+
+  return parts.every((expr, index) => {
+    const [lo, hi] = CRON_RANGES[index]
+    const inRange = (n: number) => Number.isInteger(n) && n >= lo && n <= hi
+
+    if (expr === '*') return true
+
+    return expr.split(',').every((e) => {
+      if (/^\*\/\d+$/.test(e)) return Number(e.split('/')[1]) > 0
+      if (/^\d+-\d+$/.test(e)) {
+        const [start, end] = e.split('-').map(Number)
+        return inRange(start) && inRange(end) && start <= end
+      }
+      return /^\d+$/.test(e) && inRange(Number(e))
+    })
+  })
+}
+
 /** 判断两个时间是否处于同一分钟 (用于防止同一分钟内重复评估) */
 export function isSameMinute(a: Date, b: Date): boolean {
   return (

@@ -19,6 +19,7 @@ import {
   previewDatasetSchema,
   executeDatasetSchema,
   queryDatasetSchema,
+  updateExtractRefreshSchema,
   validateCalcExpressionSchema,
   createRowPermissionSchema,
   updateRowPermissionSchema,
@@ -143,6 +144,20 @@ router.post(
     ctx.body = ResponseUtil.success(
       await datasetService.extractDataset(ctx.params.id as any),
       '数据抽取完成',
+    )
+  },
+)
+
+/** PUT /api/datasets/:id/extract/refresh 更新定时刷新配置 */
+router.put(
+  '/:id/extract/refresh',
+  requirePermission('dataset:edit'),
+  validate(updateExtractRefreshSchema),
+  async (ctx) => {
+    const body = (ctx.request.body || {}) as { enabled: boolean; cron?: string }
+    ctx.body = ResponseUtil.success(
+      await datasetService.updateExtractRefresh(ctx.params.id as any, body),
+      '定时刷新配置已保存',
     )
   },
 )

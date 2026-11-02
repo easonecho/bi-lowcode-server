@@ -249,6 +249,9 @@ model DatasetExtract {
   rows          Json                             // 抽取的数据行 (对象数组, key 为原始列名)
   rowCount      Int      @default(0)             // 抽取行数
   lastExtractAt DateTime @default(now())         // 最近一次抽取时间
+  refreshEnabled Boolean @default(false)         // 是否启用定时刷新
+  refreshCron    String?  @db.VarChar(50)        // 定时刷新 cron (标准 5 段)
+  lastAutoRunAt  DateTime?                       // 最近一次自动刷新时间 (防同分钟重复)
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")

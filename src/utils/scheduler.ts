@@ -16,6 +16,7 @@ import logger from './logger'
 import { matchCron } from './cron'
 import { evaluateDueAlertRules } from '../modules/alert/alert.service'
 import { evaluateDueReportSubscriptions } from '../modules/report/report.service'
+import { runDueExtracts } from '../modules/dataset/dataset-extract.service'
 import { runArchiveIfDue } from './archive-task'
 import { recordSchedulerFailure } from './metrics'
 import { withLock } from './distributed-lock'
@@ -71,6 +72,20 @@ async function runTick(): Promise<void> {
           err: e,
         },
         '告警规则评估失败',
+      )
+    })
+
+    // 🔑 抽取快照定时刷新 (独立异常, 不影响其他调度)
+    await runDueExtracts(now).catch((e) => {
+      recordSchedulerFailure('extract')
+      logger.error(
+        {
+          module: 'scheduler',
+          action: 'refresh_extract',
+          reason: e instanceof Error ? e.message : String(e),
+          err: e,
+        },
+        '抽取快照定时刷新失败',
       )
     })
 

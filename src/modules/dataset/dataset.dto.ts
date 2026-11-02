@@ -107,6 +107,14 @@ export const executeDatasetSchema = idParamSchema.extend({
     .optional(),
 })
 
+/** 抽取模式定时刷新配置 */
+export const updateExtractRefreshSchema = idParamSchema.extend({
+  body: z.object({
+    enabled: z.boolean(),
+    cron: z.string().trim().max(50).optional(),
+  }),
+})
+
 // ============================================================================
 // 行级数据权限 (RLS)
 // ============================================================================
