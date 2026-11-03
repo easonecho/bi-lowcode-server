@@ -29,7 +29,19 @@ export async function list(category?: string, isSystem?: boolean) {
   if (isSystem !== undefined) where.isSystem = isSystem
   return prisma.dashboardTemplate.findMany({
     where,
-    include: {
+    // 🔑 列表只需卡片摘要字段：排除整份 layout JSON（模板预览/应用时走详情接口）
+    select: {
+      id: true,
+      name: true,
+      description: true,
+      thumbnail: true,
+      category: true,
+      isPublic: true,
+      isSystem: true,
+      creatorId: true,
+      tenantId: true,
+      createdAt: true,
+      updatedAt: true,
       creator: { select: { id: true, username: true, nickname: true } },
     },
     orderBy: { createdAt: 'desc' },

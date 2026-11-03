@@ -2,11 +2,13 @@
  * 操作日志模块 Service
  */
 import { prisma } from '../../config/prisma'
+import { getTenantId } from '../../utils/request-context'
 import logger from '../../utils/logger'
 import type { ListLogQuery } from './operation-log.dto'
 
 function whereBuilder(q: ListLogQuery) {
-  const where: any = {}
+  // 🔑 日志按租户隔离，避免跨租户读取/清空审计记录
+  const where: any = { tenantId: getTenantId() }
   if (q.module) where.module = q.module
   if (q.action) where.action = { contains: q.action }
   if (q.username) where.username = { contains: q.username }
@@ -35,6 +37,7 @@ export async function list(q: ListLogQuery) {
 
 export async function getModules() {
   const rows = await prisma.operationLog.findMany({
+    where: { tenantId: getTenantId() },
     select: { module: true },
     distinct: ['module'],
     orderBy: { module: 'asc' },
@@ -44,6 +47,7 @@ export async function getModules() {
 
 export async function getActions() {
   const rows = await prisma.operationLog.findMany({
+    where: { tenantId: getTenantId() },
     select: { action: true },
     distinct: ['action'],
     orderBy: { action: 'asc' },
@@ -52,14 +56,14 @@ export async function getActions() {
 }
 
 export async function removeAll() {
-  const r = await prisma.operationLog.deleteMany({})
+  const r = await prisma.operationLog.deleteMany({ where: { tenantId: getTenantId() } })
   logger.info({ count: r.count }, '清空操作日志')
   return r.count
 }
 
 export async function removeBatch(ids: number[]) {
   const r = await prisma.operationLog.deleteMany({
-    where: { id: { in: ids } },
+    where: { id: { in: ids }, tenantId: getTenantId() },
   })
   return r.count
 }

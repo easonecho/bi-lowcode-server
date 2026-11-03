@@ -101,7 +101,7 @@ export const previewDatasetSchema = z.object({
 export const executeDatasetSchema = idParamSchema.extend({
   body: z
     .object({
-      limit: z.coerce.number().int().min(0).max(1000000).optional(),
+      limit: z.coerce.number().int().min(1).max(10000).optional(),
       params: z.record(z.string(), z.any()).optional(),
     })
     .optional(),

@@ -84,18 +84,28 @@ class MysqlAdapter implements DbAdapter {
   private pool: MysqlPool
 
   constructor(private ds: DataSourceConfig) {
-    const opts: MysqlPoolOptions = {
+    // 🔑 只接受白名单内的连接参数，禁止 options 覆盖 host/user/database 或开启多语句执行
+    const raw = (ds.options ?? {}) as Record<string, unknown>
+    const safe: Record<string, unknown> = {}
+    if (typeof raw.connectionLimit === 'number') safe.connectionLimit = raw.connectionLimit
+    if (typeof raw.queueLimit === 'number') safe.queueLimit = raw.queueLimit
+    if (typeof raw.connectTimeout === 'number') safe.connectTimeout = raw.connectTimeout
+    if (typeof raw.charset === 'string') safe.charset = raw.charset
+    if (typeof raw.timezone === 'string') safe.timezone = raw.timezone
+    if (typeof raw.dateStrings === 'boolean') safe.dateStrings = raw.dateStrings
+
+    const opts = {
+      ...safe,
       host: ds.host,
       port: ds.port,
       user: ds.username,
       password: ds.password,
       database: ds.database,
-      connectionLimit: CONNECTION_LIMIT,
+      connectionLimit: (safe.connectionLimit as number | undefined) ?? CONNECTION_LIMIT,
       queueTimeout: QUEUE_TIMEOUT,
-      connectTimeout: 5_000,
-      charset: 'utf8mb4',
-      ...ds.options,
-    }
+      connectTimeout: (safe.connectTimeout as number | undefined) ?? 5_000,
+      charset: (safe.charset as string | undefined) ?? 'utf8mb4',
+    } as MysqlPoolOptions
     this.pool = mysql.createPool(opts)
   }
 

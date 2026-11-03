@@ -47,6 +47,8 @@ export interface AggregateResult {
   columns: string[]
   rows: Record<string, unknown>[]
   rowCount: number
+  /** 结果是否因 limit/offset 被截断（前端据此提示“仅显示前 N 组”） */
+  truncated: boolean
 }
 
 /** 仅允许字母/数字/下划线/中文, 阻断反引号、空格、注释等注入字符 */
@@ -281,7 +283,8 @@ export function aggregateRows(
 
   const limit = clampAggregateLimit(spec.limit)
   const offset = Math.max(0, Math.floor(spec.offset ?? 0))
+  const truncated = outRows.length > offset + limit
   const sliced = outRows.slice(offset, offset + limit)
 
-  return { columns, rows: sliced, rowCount: sliced.length }
+  return { columns, rows: sliced, rowCount: sliced.length, truncated }
 }

@@ -38,6 +38,7 @@ import {
 } from '../../utils/aggregate'
 import {
   applyFieldConfig,
+  applyLimitToSql,
   applyParamsToSql,
   configErrorMsg,
   normalizeFieldDefs,
@@ -55,10 +56,9 @@ export async function previewSql(input: PreviewDatasetInput, userId: number) {
 
   const safeLimit = sanitizeLimit(input.limit)
   const sqlBody = paramSql.trim().replace(/;$/, '')
-  const { sql, values } =
-    safeLimit !== null
-      ? { sql: `${sqlBody} LIMIT ?`, values: [...paramVals, safeLimit] }
-      : { sql: sqlBody, values: paramVals.length > 0 ? paramVals : undefined }
+  // 🔑 原 SQL 可能自带 LIMIT；统一走 applyLimitToSql，避免出现双 LIMIT
+  const sql = safeLimit !== null ? applyLimitToSql(sqlBody, safeLimit) : sqlBody
+  const values = paramVals.length > 0 ? paramVals : undefined
 
   let rows: any[]
   try {
@@ -116,6 +116,19 @@ export async function execute(
   if (ds.type !== 'file' && !opts?.bypassExtract) {
     const extract = await prisma.datasetExtract.findUnique({ where: { datasetId: id } })
     if (extract) {
+      // 🔑 快照本身已落库，但每次执行仍要解析整份 rows JSON 并重算 RLS/字段配置。
+      //   这里缓存“已应用权限与字段配置”的结果，避免同一看板重复打开时重复解析。
+      //   未开启 dataset 缓存时给 60s 短缓存；权限/抽取刷新会主动失效。
+      const cacheKey = `${buildDatasetCacheKey(tenantId, id, limit)}:u${cacheUserId}:extract`
+      const ttlMs = ds.cacheEnabled ? Math.max(0, ds.cacheTtl ?? 300) * 1000 : 60_000
+      if (ttlMs > 0) {
+        const cached = await getDatasetCache(cacheKey)
+        if (cached) {
+          logger.debug({ datasetId: id, limit, cacheKey }, '抽取快照缓存命中')
+          return cached
+        }
+      }
+
       const rawRows = (Array.isArray(extract.rows) ? (extract.rows as any[]) : []).slice()
       const fieldDefs = Array.isArray(ds.fields) ? (ds.fields as FieldDef[]) : undefined
 
@@ -125,6 +138,7 @@ export async function execute(
       const transformed = applyFieldConfig(scopedRows, fieldDefs)
 
       const safeLimit = sanitizeLimit(limit)
+      const truncated = safeLimit !== null && transformed.rows.length > safeLimit
       const finalRows = safeLimit !== null ? transformed.rows.slice(0, safeLimit) : transformed.rows
       const columns =
         transformed.columns.length > 0
@@ -133,11 +147,18 @@ export async function execute(
             ? (extract.columns as string[])
             : []
 
-      logger.debug({ datasetId: id, limit }, '数据集抽取快照命中')
-      return filterResultColumns(
-        { columns, rows: finalRows, rowCount: finalRows.length },
-        deniedColumns,
-      )
+      logger.debug({ datasetId: id, limit, truncated }, '数据集抽取快照命中')
+      const result = {
+        ...filterResultColumns(
+          { columns, rows: finalRows, rowCount: finalRows.length },
+          deniedColumns,
+        ),
+        truncated,
+      }
+      if (ttlMs > 0) {
+        setDatasetCache(cacheKey, result, ttlMs)
+      }
+      return result
     }
   }
 
@@ -167,6 +188,7 @@ export async function execute(
     const transformed = applyFieldConfig(scopedRows, fieldDefs)
 
     const safeLimit = sanitizeLimit(limit)
+    const truncated = safeLimit !== null && transformed.rows.length > safeLimit
     const finalRows = safeLimit !== null ? transformed.rows.slice(0, safeLimit) : transformed.rows
 
     // 列名兜底: 空数据集时用上传时识别的列定义
@@ -175,16 +197,19 @@ export async function execute(
       : []
     const columns = transformed.columns.length > 0 ? transformed.columns : storedCols
 
-    const result = filterResultColumns(
-      { columns, rows: finalRows, rowCount: finalRows.length },
-      deniedColumns,
-    )
+    const result = {
+      ...filterResultColumns(
+        { columns, rows: finalRows, rowCount: finalRows.length },
+        deniedColumns,
+      ),
+      truncated,
+    }
 
     if (ds.cacheEnabled) {
       const ttlMs = Math.max(0, ds.cacheTtl ?? 300) * 1000
       if (ttlMs > 0) {
         setDatasetCache(cacheKey, result, ttlMs)
-        logger.debug({ datasetId: id, limit, ttlMs }, '文件数据集缓存回填')
+        logger.debug({ datasetId: id, limit, truncated, ttlMs }, '文件数据集缓存回填')
       }
     }
     return result
@@ -234,19 +259,23 @@ export async function execute(
   const rowValues = rowFilter?.values ?? []
   const allValues = [...paramVals, ...rowValues]
 
-  const { sql: finalSql, values } =
-    safeLimit !== null
-      ? { sql: `${scopedSql} LIMIT ?`, values: [...allValues, safeLimit] }
-      : { sql: scopedSql, values: allValues.length > 0 ? allValues : undefined }
+  // 多取 1 行用于判断是否因 limit 被截断
+  const finalSql = safeLimit !== null ? applyLimitToSql(scopedSql, safeLimit + 1) : scopedSql
+  const values = allValues.length > 0 ? allValues : undefined
 
   try {
-    const rawRows = await executeQuery(cfg, finalSql, values, true)
+    let rawRows = await executeQuery(cfg, finalSql, values, true)
+    const truncated = safeLimit !== null && rawRows.length > safeLimit
+    if (truncated) rawRows = rawRows.slice(0, safeLimit)
 
     // P2: 应用字段配置 (别名/类型转换/计算字段)
     const fieldDefs = Array.isArray(ds.fields) ? (ds.fields as FieldDef[]) : undefined
     const { rows, columns } = applyFieldConfig(rawRows, fieldDefs)
 
-    const result = filterResultColumns({ columns, rows, rowCount: rows.length }, deniedColumns)
+    const result = {
+      ...filterResultColumns({ columns, rows, rowCount: rows.length }, deniedColumns),
+      truncated,
+    }
 
     // 启用缓存且无动态参数 -> 回填
     if (ds.cacheEnabled && !hasDynamicParams) {
@@ -389,7 +418,8 @@ export async function query(id: number, spec: AggregateSpec, paramValues?: Param
     metrics,
     whereClauses,
     orderBy,
-    limit,
+    // 多取 1 组用于判断结果是否被截断
+    limit: limit + 1,
     offset,
   })
   // ? 占位符顺序必须与 SQL 文本顺序一致: 数据集参数 → RLS → 筛选 → LIMIT/OFFSET
@@ -397,14 +427,16 @@ export async function query(id: number, spec: AggregateSpec, paramValues?: Param
     ...paramVals,
     ...(rls?.values ?? []),
     ...(filterWhere?.values ?? []),
-    limit,
+    limit + 1,
     offset,
   ]
 
   try {
-    const rows = await executeQuery(cfg, finalSql, values, true)
+    const rawRows = await executeQuery(cfg, finalSql, values, true)
+    const truncated = rawRows.length > limit
+    const rows = truncated ? rawRows.slice(0, limit) : rawRows
     const columns = [...groupBy.map((g) => g.output), ...metrics.map((m) => m.alias)]
-    return { columns, rows, rowCount: rows.length }
+    return { columns, rows, rowCount: rows.length, truncated }
   } catch (err: any) {
     logger.warn({ datasetId: id, datasourceId: ds.datasourceId, err }, '数据集聚合查询失败')
     throw new BizException(ErrorCode.DATASET_QUERY_FAILED, configErrorMsg(err))

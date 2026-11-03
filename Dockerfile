@@ -23,16 +23,23 @@ RUN npm run build
 FROM node:20-alpine
 WORKDIR /app
 
-# 只安装生产依赖
+# 只安装生产依赖（prisma CLI 已放入 dependencies，供启动时 migrate deploy 使用）
 COPY package*.json ./
 RUN npm ci --omit=dev
 
 # 拷贝编译产物和 Prisma 文件
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/prisma ./prisma
-COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
+COPY --chown=node:node --from=builder /app/dist ./dist
+COPY --chown=node:node --from=builder /app/prisma ./prisma
+COPY --chown=node:node --from=builder /app/node_modules/.prisma ./node_modules/.prisma
+
+# 素材目录需可写；以非 root 用户运行
+RUN mkdir -p /app/uploads && chown -R node:node /app/uploads
+USER node
 
 EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3000/api/health/ready || exit 1
 
 # 启动命令由 docker-compose 的 command 覆盖(含 migrate deploy)
 CMD ["node", "dist/server.js"]

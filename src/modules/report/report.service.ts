@@ -20,6 +20,7 @@ import { matchCron, isSameMinute } from '../../utils/cron'
 import { formatReportTitle, truncateRows } from '../../utils/report-format'
 import { datasetService } from '../dataset/dataset.service'
 import logger from '../../utils/logger'
+import { assertSafeDbHost } from '../../utils/network-guard'
 import { recordSchedulerFailure } from '../../utils/metrics'
 import type {
   CreateSubscriptionInput,
@@ -275,6 +276,13 @@ async function sendWebhook(url: string, payload: Record<string, unknown>): Promi
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 5000)
   try {
+    // SSRF 防护：仅允许 http/https，且拒绝内网/回环/保留地址；禁止跟随重定向
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('webhook 仅支持 http/https')
+    }
+    await assertSafeDbHost(parsed.hostname)
+
     const fetchFn = (globalThis as unknown as { fetch?: typeof fetch }).fetch
     if (typeof fetchFn !== 'function') return false
     const res = await fetchFn(url, {
@@ -282,6 +290,7 @@ async function sendWebhook(url: string, payload: Record<string, unknown>): Promi
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
       signal: controller.signal,
+      redirect: 'error',
     })
     return res.ok
   } catch (e) {

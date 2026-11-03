@@ -7,6 +7,7 @@ import { prisma } from '../../config/prisma'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
 import { parsePagination, paginate } from '../../utils/paginate'
+import { getTenantId } from '../../utils/request-context'
 import logger from '../../utils/logger'
 import { prismaTransaction } from '../../utils/base-service'
 import { CreateUserInput, UpdateUserInput } from './user.dto'
@@ -26,7 +27,7 @@ export async function list(q: {
   status?: number
 }) {
   const { page, pageSize, skip, take } = parsePagination(q)
-  const where: any = {}
+  const where: any = { tenantId: getTenantId() }
   if (q.keyword) {
     where.OR = [
       { username: { contains: q.keyword } },
@@ -57,8 +58,9 @@ export async function list(q: {
 }
 
 export async function getById(id: number) {
-  const u = await prisma.user.findUnique({
-    where: { id },
+  // 🔑 多租户隔离: 不能通过 ID 猜测读取其他租户的用户
+  const u = await prisma.user.findFirst({
+    where: { id, tenantId: getTenantId() },
     include: { role: true },
   })
   if (!u) throw BizException.notFound(ErrorCode.USER_NOT_FOUND)
@@ -83,6 +85,7 @@ export async function create(input: CreateUserInput, creatorId: number) {
       avatar: input.avatar,
       roleId: input.roleId,
       status: input.status,
+      tenantId: getTenantId(),
       createBy: 'system',
     },
   })
@@ -114,6 +117,8 @@ export async function remove(id: number, operatorUserId: number) {
   if (operatorUserId === id) {
     throw new BizException(ErrorCode.USER_CANNOT_DELETE_SELF)
   }
+  // 复用 getById 完成租户归属校验
+  await getById(id)
   await prismaTransaction(async (tx) => {
     const u = await tx.user.findUnique({ where: { id } })
     if (!u) throw BizException.notFound(ErrorCode.USER_NOT_FOUND)

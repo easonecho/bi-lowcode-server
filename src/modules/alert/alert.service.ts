@@ -16,9 +16,11 @@ import { parsePagination, paginate } from '../../utils/paginate'
 import { getTenantId, ensureTenantScope, runWithContext } from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
 import { matchCron, isSameMinute } from '../../utils/cron'
-import { aggregateRows, compareValue } from '../../utils/alert-metrics'
+import { compareValue } from '../../utils/alert-metrics'
+import { type AggregateFn } from '../../utils/aggregate'
 import { datasetService } from '../dataset/dataset.service'
 import logger from '../../utils/logger'
+import { assertSafeDbHost } from '../../utils/network-guard'
 import { recordSchedulerFailure } from '../../utils/metrics'
 import type { CreateAlertRuleInput, UpdateAlertRuleInput, ListAlertEventsQuery } from './alert.dto'
 
@@ -202,8 +204,26 @@ async function buildRuleContext(rule: { creatorId: number; tenantId: number }) {
 /** 执行单条规则的评估 */
 async function executeRuleEvaluation(rule: any, now: Date) {
   const context = await buildRuleContext(rule)
-  const result = await runWithContext(context, () => datasetService.execute(rule.datasetId, 5000))
-  const value = aggregateRows(result.rows as Record<string, unknown>[], rule.field, rule.aggregate)
+  // 🔑 聚合下推: SQL 数据集直接在数据源侧执行 GROUP BY，不再拉 5000 行到内存
+  //   计算；抽取/文件数据集仍由 datasetService.query 内存聚合兜底。
+  const result = await runWithContext(context, () =>
+    datasetService.query(rule.datasetId, {
+      groupBy: [],
+      metrics: [
+        {
+          aggregate: rule.aggregate as AggregateFn,
+          field: rule.field || undefined,
+          alias: 'value',
+        },
+      ],
+      limit: 1,
+    }),
+  )
+  const row = result.rows[0] as Record<string, unknown> | undefined
+  const rawValue = row?.value
+  const numValue = rawValue === null || rawValue === undefined ? NaN : Number(rawValue)
+  // 与内存聚合语义保持一致: 无有效数值时按 0 处理（告警阈值均为数值型）
+  const value = Number.isFinite(numValue) ? numValue : 0
   const triggered = compareValue(value, rule.operator, rule.threshold)
 
   let eventId: number | null = null
@@ -285,6 +305,13 @@ async function sendWebhook(url: string, payload: Record<string, unknown>): Promi
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 5000)
   try {
+    // 🔑 SSRF 防护: 只允许 http/https，且目标不能是内网/保留地址
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('webhook 仅支持 http/https')
+    }
+    await assertSafeDbHost(parsed.hostname)
+
     const fetchFn = (globalThis as unknown as { fetch?: typeof fetch }).fetch
     if (typeof fetchFn !== 'function') return
     await fetchFn(url, {

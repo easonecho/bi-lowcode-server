@@ -1,453 +1,533 @@
--- ============================================================================
--- BI 低代码平台 - 完整数据库迁移脚本
--- 包含所有表的 CREATE TABLE 语句 (含 P0/P1/P2 全部表)
--- 适配 MySQL 8.0+
--- ============================================================================
+-- CreateTable
+CREATE TABLE `users` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `username` VARCHAR(50) NOT NULL,
+    `password` VARCHAR(255) NOT NULL,
+    `email` VARCHAR(100) NULL,
+    `phone` VARCHAR(20) NULL,
+    `nickname` VARCHAR(50) NULL,
+    `avatar` VARCHAR(500) NULL,
+    `status` INTEGER NOT NULL DEFAULT 1,
+    `roleId` INTEGER NOT NULL DEFAULT 2,
+    `deptId` INTEGER NULL,
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `createBy` VARCHAR(50) NULL,
+    `updateBy` VARCHAR(50) NULL,
+    `del_flag` BOOLEAN NOT NULL DEFAULT false,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
 
-SET FOREIGN_KEY_CHECKS = 0;
-
--- ============================================================================
--- 1. 用户/角色/部门模块
--- ============================================================================
-
-CREATE TABLE IF NOT EXISTS `users` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `username` VARCHAR(50) NOT NULL,
-  `password` VARCHAR(100) NOT NULL,
-  `email` VARCHAR(100) NULL,
-  `phone` VARCHAR(20) NULL,
-  `nickname` VARCHAR(50) NULL,
-  `avatar` VARCHAR(255) NULL,
-  `status` INT NOT NULL DEFAULT 1,
-  `role_id` INT NOT NULL,
-  `dept_id` INT NULL,
-  `tenant_id` INT NOT NULL DEFAULT 1,
-  `create_by` VARCHAR(50) NULL,
-  `update_by` VARCHAR(50) NULL,
-  `del_flag` BOOLEAN NOT NULL DEFAULT FALSE,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `updated_at` DATETIME(3) NOT NULL,
-  UNIQUE INDEX `users_username_key`(`username`),
-  INDEX `users_role_id_idx`(`role_id`),
-  INDEX `users_dept_id_idx`(`dept_id`),
-  INDEX `users_tenant_id_idx`(`tenant_id`),
-  INDEX `users_del_flag_idx`(`del_flag`),
-  PRIMARY KEY (`id`)
+    UNIQUE INDEX `users_username_key`(`username`),
+    INDEX `users_deptId_idx`(`deptId`),
+    INDEX `users_tenantId_idx`(`tenantId`),
+    INDEX `users_del_flag_idx`(`del_flag`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `roles` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `name` VARCHAR(50) NOT NULL,
-  `code` VARCHAR(50) NULL,
-  `description` VARCHAR(200) NULL,
-  `permissions` JSON NULL,
-  `ds_type` VARCHAR(20) NOT NULL DEFAULT 'ALL',
-  `ds_dept_ids` JSON NULL,
-  `status` INT NOT NULL DEFAULT 1,
-  `tenant_id` INT NOT NULL DEFAULT 1,
-  `create_by` VARCHAR(50) NULL,
-  `update_by` VARCHAR(50) NULL,
-  `del_flag` BOOLEAN NOT NULL DEFAULT FALSE,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `updated_at` DATETIME(3) NOT NULL,
-  UNIQUE INDEX `roles_code_key`(`code`),
-  INDEX `roles_tenant_id_idx`(`tenant_id`),
-  INDEX `roles_del_flag_idx`(`del_flag`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `roles` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(50) NOT NULL,
+    `code` VARCHAR(50) NOT NULL,
+    `description` VARCHAR(200) NULL,
+    `permissions` JSON NULL,
+    `dsType` VARCHAR(20) NOT NULL DEFAULT 'all',
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `createBy` VARCHAR(50) NULL,
+    `updateBy` VARCHAR(50) NULL,
+    `del_flag` BOOLEAN NOT NULL DEFAULT false,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+
+    UNIQUE INDEX `roles_name_key`(`name`),
+    UNIQUE INDEX `roles_code_key`(`code`),
+    INDEX `roles_tenantId_idx`(`tenantId`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `user_roles` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `user_id` INT NOT NULL,
-  `role_id` INT NOT NULL,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  INDEX `user_roles_user_id_idx`(`user_id`),
-  INDEX `user_roles_role_id_idx`(`role_id`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `user_roles` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `userId` INTEGER NOT NULL,
+    `roleId` INTEGER NOT NULL,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    INDEX `user_roles_roleId_idx`(`roleId`),
+    UNIQUE INDEX `user_roles_userId_roleId_key`(`userId`, `roleId`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `departments` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `name` VARCHAR(100) NOT NULL,
-  `parent_id` INT NOT NULL DEFAULT 0,
-  `sort` INT NOT NULL DEFAULT 0,
-  `leader_id` INT NULL,
-  `phone` VARCHAR(20) NULL,
-  `email` VARCHAR(50) NULL,
-  `status` INT NOT NULL DEFAULT 1,
-  `tenant_id` INT NOT NULL DEFAULT 1,
-  `create_by` VARCHAR(50) NULL,
-  `update_by` VARCHAR(50) NULL,
-  `del_flag` BOOLEAN NOT NULL DEFAULT FALSE,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `updated_at` DATETIME(3) NOT NULL,
-  INDEX `departments_parent_id_idx`(`parent_id`),
-  INDEX `departments_leader_id_idx`(`leader_id`),
-  INDEX `departments_tenant_id_idx`(`tenant_id`),
-  INDEX `departments_del_flag_idx`(`del_flag`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `departments` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(100) NOT NULL,
+    `parentId` INTEGER NULL,
+    `sort` INTEGER NOT NULL DEFAULT 0,
+    `leaderId` INTEGER NULL,
+    `status` INTEGER NOT NULL DEFAULT 1,
+    `code` VARCHAR(50) NULL,
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `createBy` VARCHAR(50) NULL,
+    `updateBy` VARCHAR(50) NULL,
+    `del_flag` BOOLEAN NOT NULL DEFAULT false,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+
+    INDEX `departments_parentId_idx`(`parentId`),
+    INDEX `departments_tenantId_idx`(`tenantId`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- ============================================================================
--- 2. 数据源/数据集/仪表板/图表模块
--- ============================================================================
+-- CreateTable
+CREATE TABLE `datasources` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(100) NOT NULL,
+    `type` VARCHAR(50) NOT NULL,
+    `host` VARCHAR(255) NOT NULL,
+    `port` INTEGER NOT NULL,
+    `username` VARCHAR(100) NOT NULL,
+    `password` VARCHAR(512) NOT NULL,
+    `database` VARCHAR(100) NOT NULL,
+    `options` JSON NULL,
+    `status` INTEGER NOT NULL DEFAULT 1,
+    `description` VARCHAR(500) NULL,
+    `creatorId` INTEGER NOT NULL,
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `createBy` VARCHAR(50) NULL,
+    `updateBy` VARCHAR(50) NULL,
+    `del_flag` BOOLEAN NOT NULL DEFAULT false,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
 
-CREATE TABLE IF NOT EXISTS `datasources` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `name` VARCHAR(100) NOT NULL,
-  `type` VARCHAR(20) NOT NULL,
-  `host` VARCHAR(100) NULL,
-  `port` INT NULL,
-  `database_name` VARCHAR(100) NULL,
-  `username` VARCHAR(100) NULL,
-  `password` VARCHAR(255) NULL,
-  `options` JSON NULL,
-  `creator_id` INT NULL,
-  `tenant_id` INT NOT NULL DEFAULT 1,
-  `create_by` VARCHAR(50) NULL,
-  `update_by` VARCHAR(50) NULL,
-  `del_flag` BOOLEAN NOT NULL DEFAULT FALSE,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `updated_at` DATETIME(3) NOT NULL,
-  INDEX `datasources_creator_id_idx`(`creator_id`),
-  INDEX `datasources_tenant_id_idx`(`tenant_id`),
-  INDEX `datasources_del_flag_idx`(`del_flag`),
-  PRIMARY KEY (`id`)
+    INDEX `datasources_creatorId_idx`(`creatorId`),
+    INDEX `datasources_tenantId_idx`(`tenantId`),
+    INDEX `datasources_del_flag_idx`(`del_flag`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `datasets` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `name` VARCHAR(100) NOT NULL,
-  `description` VARCHAR(500) NULL,
-  `datasource_id` INT NOT NULL,
-  `sql` LONGTEXT NOT NULL,
-  `fields` JSON NULL,
-  `params` JSON NULL,
-  `cache_enabled` BOOLEAN NOT NULL DEFAULT FALSE,
-  `cache_ttl` INT NULL,
-  `creator_id` INT NULL,
-  `tenant_id` INT NOT NULL DEFAULT 1,
-  `create_by` VARCHAR(50) NULL,
-  `update_by` VARCHAR(50) NULL,
-  `del_flag` BOOLEAN NOT NULL DEFAULT FALSE,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `updated_at` DATETIME(3) NOT NULL,
-  INDEX `datasets_datasource_id_idx`(`datasource_id`),
-  INDEX `datasets_creator_id_idx`(`creator_id`),
-  INDEX `datasets_tenant_id_idx`(`tenant_id`),
-  INDEX `datasets_del_flag_idx`(`del_flag`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `datasets` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(100) NOT NULL,
+    `description` VARCHAR(500) NULL,
+    `datasourceId` INTEGER NOT NULL,
+    `sql` TEXT NOT NULL,
+    `fields` JSON NULL,
+    `params` JSON NULL,
+    `cacheEnabled` BOOLEAN NOT NULL DEFAULT false,
+    `cacheTtl` INTEGER NOT NULL DEFAULT 300,
+    `creatorId` INTEGER NOT NULL,
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `createBy` VARCHAR(50) NULL,
+    `updateBy` VARCHAR(50) NULL,
+    `del_flag` BOOLEAN NOT NULL DEFAULT false,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+
+    INDEX `datasets_datasourceId_idx`(`datasourceId`),
+    INDEX `datasets_creatorId_idx`(`creatorId`),
+    INDEX `datasets_tenantId_idx`(`tenantId`),
+    INDEX `datasets_del_flag_idx`(`del_flag`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `dashboards` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `name` VARCHAR(100) NOT NULL,
-  `description` VARCHAR(500) NULL,
-  `layout` JSON NULL,
-  `theme` VARCHAR(50) NULL,
-  `status` INT NOT NULL DEFAULT 0,
-  `is_public` BOOLEAN NOT NULL DEFAULT FALSE,
-  `share_token` VARCHAR(100) NULL,
-  `group_id` INT NULL,
-  `creator_id` INT NULL,
-  `tenant_id` INT NOT NULL DEFAULT 1,
-  `create_by` VARCHAR(50) NULL,
-  `update_by` VARCHAR(50) NULL,
-  `del_flag` BOOLEAN NOT NULL DEFAULT FALSE,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `updated_at` DATETIME(3) NOT NULL,
-  UNIQUE INDEX `dashboards_share_token_key`(`share_token`),
-  INDEX `dashboards_group_id_idx`(`group_id`),
-  INDEX `dashboards_creator_id_idx`(`creator_id`),
-  INDEX `dashboards_tenant_id_idx`(`tenant_id`),
-  INDEX `dashboards_del_flag_idx`(`del_flag`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `dataset_extracts` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `datasetId` INTEGER NOT NULL,
+    `columns` JSON NOT NULL,
+    `rows` JSON NOT NULL,
+    `rowCount` INTEGER NOT NULL DEFAULT 0,
+    `lastExtractAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+
+    UNIQUE INDEX `dataset_extracts_datasetId_key`(`datasetId`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `dashboard_shares` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `dashboard_id` INT NOT NULL,
-  `user_id` INT NULL,
-  `role_id` INT NULL,
-  `permission` VARCHAR(20) NOT NULL DEFAULT 'view',
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  INDEX `dashboard_shares_dashboard_id_idx`(`dashboard_id`),
-  INDEX `dashboard_shares_user_id_idx`(`user_id`),
-  INDEX `dashboard_shares_role_id_idx`(`role_id`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `dashboards` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(100) NOT NULL,
+    `description` VARCHAR(500) NULL,
+    `layout` JSON NULL,
+    `status` INTEGER NOT NULL DEFAULT 1,
+    `isPublic` BOOLEAN NOT NULL DEFAULT false,
+    `groupId` INTEGER NULL,
+    `shareToken` VARCHAR(64) NULL,
+    `sharePassword` VARCHAR(255) NULL,
+    `shareExpiresAt` DATETIME(3) NULL,
+    `creatorId` INTEGER NOT NULL,
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `createBy` VARCHAR(50) NULL,
+    `updateBy` VARCHAR(50) NULL,
+    `del_flag` BOOLEAN NOT NULL DEFAULT false,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+
+    UNIQUE INDEX `dashboards_shareToken_key`(`shareToken`),
+    INDEX `dashboards_creatorId_idx`(`creatorId`),
+    INDEX `dashboards_tenantId_idx`(`tenantId`),
+    INDEX `dashboards_del_flag_idx`(`del_flag`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `charts` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `name` VARCHAR(100) NOT NULL,
-  `type` VARCHAR(50) NOT NULL,
-  `description` VARCHAR(500) NULL,
-  `config` JSON NOT NULL,
-  `dataset_id` INT NOT NULL,
-  `dashboard_id` INT NULL,
-  `position` JSON NULL,
-  `creator_id` INT NOT NULL,
-  `tenant_id` INT NOT NULL DEFAULT 1,
-  `create_by` VARCHAR(50) NULL,
-  `update_by` VARCHAR(50) NULL,
-  `del_flag` BOOLEAN NOT NULL DEFAULT FALSE,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `updated_at` DATETIME(3) NOT NULL,
-  INDEX `charts_dataset_id_idx`(`dataset_id`),
-  INDEX `charts_dashboard_id_idx`(`dashboard_id`),
-  INDEX `charts_creator_id_idx`(`creator_id`),
-  INDEX `charts_tenant_id_idx`(`tenant_id`),
-  INDEX `charts_del_flag_idx`(`del_flag`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `dashboard_favorites` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `userId` INTEGER NOT NULL,
+    `dashboardId` INTEGER NOT NULL,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    INDEX `dashboard_favorites_userId_idx`(`userId`),
+    INDEX `dashboard_favorites_dashboardId_idx`(`dashboardId`),
+    UNIQUE INDEX `dashboard_favorites_userId_dashboardId_key`(`userId`, `dashboardId`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- ============================================================================
--- 3. 仪表板收藏 (P0/P1 新增)
--- ============================================================================
-CREATE TABLE IF NOT EXISTS `dashboard_favorites` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `user_id` INT NOT NULL,
-  `dashboard_id` INT NOT NULL,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  UNIQUE INDEX `dashboard_favorites_user_id_dashboard_id_key`(`user_id`, `dashboard_id`),
-  INDEX `dashboard_favorites_user_id_idx`(`user_id`),
-  INDEX `dashboard_favorites_dashboard_id_idx`(`dashboard_id`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `dashboard_shares` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `dashboardId` INTEGER NOT NULL,
+    `userId` INTEGER NULL,
+    `roleId` INTEGER NULL,
+    `permission` VARCHAR(20) NOT NULL DEFAULT 'view',
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    INDEX `dashboard_shares_dashboardId_idx`(`dashboardId`),
+    INDEX `dashboard_shares_userId_idx`(`userId`),
+    INDEX `dashboard_shares_roleId_idx`(`roleId`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- ============================================================================
--- 4. 仪表板分组 (P2-3 新增)
--- ============================================================================
-CREATE TABLE IF NOT EXISTS `dashboard_groups` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `name` VARCHAR(100) NOT NULL,
-  `description` VARCHAR(500) NULL,
-  `sort` INT NOT NULL DEFAULT 0,
-  `creator_id` INT NOT NULL,
-  `tenant_id` INT NOT NULL DEFAULT 1,
-  `create_by` VARCHAR(50) NULL,
-  `update_by` VARCHAR(50) NULL,
-  `del_flag` BOOLEAN NOT NULL DEFAULT FALSE,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `updated_at` DATETIME(3) NOT NULL,
-  INDEX `dashboard_groups_creator_id_idx`(`creator_id`),
-  INDEX `dashboard_groups_tenant_id_idx`(`tenant_id`),
-  INDEX `dashboard_groups_del_flag_idx`(`del_flag`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `charts` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(100) NOT NULL,
+    `type` VARCHAR(50) NOT NULL,
+    `description` VARCHAR(500) NULL,
+    `config` JSON NOT NULL,
+    `datasetId` INTEGER NOT NULL,
+    `dashboardId` INTEGER NULL,
+    `position` JSON NULL,
+    `creatorId` INTEGER NOT NULL,
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `createBy` VARCHAR(50) NULL,
+    `updateBy` VARCHAR(50) NULL,
+    `del_flag` BOOLEAN NOT NULL DEFAULT false,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+
+    INDEX `charts_datasetId_idx`(`datasetId`),
+    INDEX `charts_dashboardId_idx`(`dashboardId`),
+    INDEX `charts_creatorId_idx`(`creatorId`),
+    INDEX `charts_tenantId_idx`(`tenantId`),
+    INDEX `charts_del_flag_idx`(`del_flag`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- ============================================================================
--- 5. 仪表板模板 (P2-3 新增)
--- ============================================================================
-CREATE TABLE IF NOT EXISTS `dashboard_templates` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `name` VARCHAR(100) NOT NULL,
-  `description` VARCHAR(500) NULL,
-  `layout` JSON NULL,
-  `thumbnail` VARCHAR(500) NULL,
-  `category` VARCHAR(50) NULL,
-  `is_public` BOOLEAN NOT NULL DEFAULT TRUE,
-  `creator_id` INT NOT NULL,
-  `tenant_id` INT NOT NULL DEFAULT 1,
-  `create_by` VARCHAR(50) NULL,
-  `update_by` VARCHAR(50) NULL,
-  `del_flag` BOOLEAN NOT NULL DEFAULT FALSE,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `updated_at` DATETIME(3) NOT NULL,
-  INDEX `dashboard_templates_creator_id_idx`(`creator_id`),
-  INDEX `dashboard_templates_tenant_id_idx`(`tenant_id`),
-  INDEX `dashboard_templates_del_flag_idx`(`del_flag`),
-  INDEX `dashboard_templates_category_idx`(`category`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `operation_logs` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `userId` INTEGER NULL,
+    `username` VARCHAR(50) NULL,
+    `module` VARCHAR(50) NOT NULL,
+    `action` VARCHAR(100) NOT NULL,
+    `method` VARCHAR(10) NOT NULL,
+    `path` VARCHAR(500) NOT NULL,
+    `params` JSON NULL,
+    `ip` VARCHAR(50) NULL,
+    `userAgent` VARCHAR(500) NULL,
+    `status` INTEGER NOT NULL,
+    `duration` INTEGER NULL,
+    `errorMsg` TEXT NULL,
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    INDEX `operation_logs_userId_idx`(`userId`),
+    INDEX `operation_logs_module_idx`(`module`),
+    INDEX `operation_logs_created_at_idx`(`created_at`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- ============================================================================
--- 6. 菜单与按钮权限 (P0 新增: RBAC)
--- ============================================================================
-CREATE TABLE IF NOT EXISTS `menus` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `name` VARCHAR(50) NOT NULL,
-  `parent_id` INT NOT NULL DEFAULT 0,
-  `order_num` INT NOT NULL DEFAULT 0,
-  `path` VARCHAR(200) NULL,
-  `component` VARCHAR(255) NULL,
-  `query` VARCHAR(255) NULL,
-  `is_frame` BOOLEAN NOT NULL DEFAULT FALSE,
-  `is_cache` BOOLEAN NOT NULL DEFAULT TRUE,
-  `menu_type` VARCHAR(1) NOT NULL DEFAULT 'C',
-  `visible` BOOLEAN NOT NULL DEFAULT TRUE,
-  `status` INT NOT NULL DEFAULT 1,
-  `perms` VARCHAR(100) NULL,
-  `icon` VARCHAR(100) NOT NULL DEFAULT '#',
-  `tenant_id` INT NOT NULL DEFAULT 1,
-  `create_by` VARCHAR(50) NULL,
-  `update_by` VARCHAR(50) NULL,
-  `del_flag` BOOLEAN NOT NULL DEFAULT FALSE,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `updated_at` DATETIME(3) NOT NULL,
-  INDEX `menus_parent_id_idx`(`parent_id`),
-  INDEX `menus_tenant_id_idx`(`tenant_id`),
-  INDEX `menus_menu_type_idx`(`menu_type`),
-  INDEX `menus_del_flag_idx`(`del_flag`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `menus` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(50) NOT NULL,
+    `parentId` INTEGER NOT NULL DEFAULT 0,
+    `orderNum` INTEGER NOT NULL DEFAULT 0,
+    `path` VARCHAR(200) NULL,
+    `component` VARCHAR(255) NULL,
+    `query` VARCHAR(255) NULL,
+    `isFrame` BOOLEAN NOT NULL DEFAULT false,
+    `isCache` BOOLEAN NOT NULL DEFAULT true,
+    `menuType` VARCHAR(1) NOT NULL DEFAULT 'C',
+    `visible` BOOLEAN NOT NULL DEFAULT true,
+    `status` INTEGER NOT NULL DEFAULT 1,
+    `perms` VARCHAR(100) NULL,
+    `icon` VARCHAR(100) NOT NULL DEFAULT '#',
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `createBy` VARCHAR(50) NULL,
+    `updateBy` VARCHAR(50) NULL,
+    `del_flag` BOOLEAN NOT NULL DEFAULT false,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+
+    INDEX `menus_parentId_idx`(`parentId`),
+    INDEX `menus_tenantId_idx`(`tenantId`),
+    INDEX `menus_menuType_idx`(`menuType`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `role_menus` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `role_id` INT NOT NULL,
-  `menu_id` INT NOT NULL,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  UNIQUE INDEX `role_menus_role_id_menu_id_key`(`role_id`, `menu_id`),
-  INDEX `role_menus_role_id_idx`(`role_id`),
-  INDEX `role_menus_menu_id_idx`(`menu_id`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `role_menus` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `roleId` INTEGER NOT NULL,
+    `menuId` INTEGER NOT NULL,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    INDEX `role_menus_roleId_idx`(`roleId`),
+    INDEX `role_menus_menuId_idx`(`menuId`),
+    UNIQUE INDEX `role_menus_roleId_menuId_key`(`roleId`, `menuId`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- ============================================================================
--- 7. 数据字典 (P1 新增)
--- ============================================================================
-CREATE TABLE IF NOT EXISTS `dicts` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `type` VARCHAR(50) NOT NULL,
-  `name` VARCHAR(100) NOT NULL,
-  `description` VARCHAR(200) NULL,
-  `status` INT NOT NULL DEFAULT 1,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `updated_at` DATETIME(3) NOT NULL,
-  UNIQUE INDEX `dicts_type_key`(`type`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `dicts` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `type` VARCHAR(50) NOT NULL,
+    `name` VARCHAR(100) NOT NULL,
+    `description` VARCHAR(200) NULL,
+    `status` INTEGER NOT NULL DEFAULT 1,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+
+    UNIQUE INDEX `dicts_type_key`(`type`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `dict_items` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `dict_id` INT NOT NULL,
-  `label` VARCHAR(100) NOT NULL,
-  `value` VARCHAR(100) NOT NULL,
-  `sort` INT NOT NULL DEFAULT 0,
-  `status` INT NOT NULL DEFAULT 1,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  INDEX `dict_items_dict_id_idx`(`dict_id`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `dict_items` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `dictId` INTEGER NOT NULL,
+    `label` VARCHAR(100) NOT NULL,
+    `value` VARCHAR(100) NOT NULL,
+    `sort` INTEGER NOT NULL DEFAULT 0,
+    `status` INTEGER NOT NULL DEFAULT 1,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    INDEX `dict_items_dictId_idx`(`dictId`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- ============================================================================
--- 8. 操作日志 (P1 新增)
--- ============================================================================
-CREATE TABLE IF NOT EXISTS `operation_logs` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `user_id` INT NULL,
-  `username` VARCHAR(50) NULL,
-  `module` VARCHAR(50) NOT NULL,
-  `action` VARCHAR(100) NOT NULL,
-  `method` VARCHAR(10) NOT NULL,
-  `path` VARCHAR(500) NOT NULL,
-  `params` JSON NULL,
-  `ip` VARCHAR(50) NULL,
-  `user_agent` VARCHAR(500) NULL,
-  `status` INT NOT NULL,
-  `duration` INT NULL,
-  `error_msg` TEXT NULL,
-  `tenant_id` INT NOT NULL DEFAULT 1,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  INDEX `operation_logs_user_id_idx`(`user_id`),
-  INDEX `operation_logs_module_idx`(`module`),
-  INDEX `operation_logs_created_at_idx`(`created_at`),
-  INDEX `operation_logs_tenant_id_idx`(`tenant_id`),
-  INDEX `operation_logs_status_idx`(`status`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `dashboard_groups` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(100) NOT NULL,
+    `description` VARCHAR(500) NULL,
+    `sort` INTEGER NOT NULL DEFAULT 0,
+    `creatorId` INTEGER NOT NULL,
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `createBy` VARCHAR(50) NULL,
+    `updateBy` VARCHAR(50) NULL,
+    `del_flag` BOOLEAN NOT NULL DEFAULT false,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+
+    INDEX `dashboard_groups_creatorId_idx`(`creatorId`),
+    INDEX `dashboard_groups_tenantId_idx`(`tenantId`),
+    INDEX `dashboard_groups_del_flag_idx`(`del_flag`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- ============================================================================
--- 9. 系统配置 (P2-4 新增)
--- ============================================================================
-CREATE TABLE IF NOT EXISTS `system_configs` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `config_key` VARCHAR(100) NOT NULL,
-  `config_value` LONGTEXT NULL,
-  `config_name` VARCHAR(100) NOT NULL,
-  `config_type` VARCHAR(20) NOT NULL DEFAULT 'string',
-  `description` VARCHAR(500) NULL,
-  `sort` INT NOT NULL DEFAULT 0,
-  `tenant_id` INT NOT NULL DEFAULT 1,
-  `create_by` VARCHAR(50) NULL,
-  `update_by` VARCHAR(50) NULL,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `updated_at` DATETIME(3) NOT NULL,
-  UNIQUE INDEX `system_configs_config_key_key`(`config_key`),
-  INDEX `system_configs_tenant_id_idx`(`tenant_id`),
-  INDEX `system_configs_sort_idx`(`sort`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `dashboard_templates` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(100) NOT NULL,
+    `description` VARCHAR(500) NULL,
+    `layout` JSON NULL,
+    `thumbnail` TEXT NULL,
+    `category` VARCHAR(50) NULL,
+    `isPublic` BOOLEAN NOT NULL DEFAULT true,
+    `creatorId` INTEGER NOT NULL,
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `createBy` VARCHAR(50) NULL,
+    `updateBy` VARCHAR(50) NULL,
+    `del_flag` BOOLEAN NOT NULL DEFAULT false,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+
+    INDEX `dashboard_templates_creatorId_idx`(`creatorId`),
+    INDEX `dashboard_templates_tenantId_idx`(`tenantId`),
+    INDEX `dashboard_templates_del_flag_idx`(`del_flag`),
+    INDEX `dashboard_templates_category_idx`(`category`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- ============================================================================
--- 10. 岗位管理 (P2-4 新增)
--- ============================================================================
-CREATE TABLE IF NOT EXISTS `positions` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `name` VARCHAR(100) NOT NULL,
-  `code` VARCHAR(100) NOT NULL,
-  `sort` INT NOT NULL DEFAULT 0,
-  `status` INT NOT NULL DEFAULT 1,
-  `description` VARCHAR(500) NULL,
-  `tenant_id` INT NOT NULL DEFAULT 1,
-  `create_by` VARCHAR(50) NULL,
-  `update_by` VARCHAR(50) NULL,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `updated_at` DATETIME(3) NOT NULL,
-  UNIQUE INDEX `positions_code_key`(`code`),
-  INDEX `positions_tenant_id_idx`(`tenant_id`),
-  INDEX `positions_status_idx`(`status`),
-  INDEX `positions_sort_idx`(`sort`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `system_configs` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `configKey` VARCHAR(100) NOT NULL,
+    `configValue` LONGTEXT NULL,
+    `configName` VARCHAR(100) NOT NULL,
+    `configType` VARCHAR(20) NOT NULL DEFAULT 'string',
+    `description` VARCHAR(500) NULL,
+    `sort` INTEGER NOT NULL DEFAULT 0,
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `createBy` VARCHAR(50) NULL,
+    `updateBy` VARCHAR(50) NULL,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+
+    UNIQUE INDEX `system_configs_configKey_key`(`configKey`),
+    INDEX `system_configs_tenantId_idx`(`tenantId`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- ============================================================================
--- 11. 定时任务 (P2-4 新增)
--- ============================================================================
-CREATE TABLE IF NOT EXISTS `scheduled_tasks` (
-  `id` INT NOT NULL AUTO_INCREMENT,
-  `name` VARCHAR(100) NOT NULL,
-  `cron` VARCHAR(50) NOT NULL,
-  `handler` VARCHAR(200) NOT NULL,
-  `params` JSON NULL,
-  `status` INT NOT NULL DEFAULT 1,
-  `description` VARCHAR(500) NULL,
-  `last_run_at` DATETIME(3) NULL,
-  `last_result` VARCHAR(500) NULL,
-  `tenant_id` INT NOT NULL DEFAULT 1,
-  `create_by` VARCHAR(50) NULL,
-  `update_by` VARCHAR(50) NULL,
-  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  `updated_at` DATETIME(3) NOT NULL,
-  INDEX `scheduled_tasks_tenant_id_idx`(`tenant_id`),
-  INDEX `scheduled_tasks_status_idx`(`status`),
-  INDEX `scheduled_tasks_name_idx`(`name`),
-  PRIMARY KEY (`id`)
+-- CreateTable
+CREATE TABLE `positions` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(100) NOT NULL,
+    `code` VARCHAR(100) NOT NULL,
+    `sort` INTEGER NOT NULL DEFAULT 0,
+    `status` INTEGER NOT NULL DEFAULT 1,
+    `description` VARCHAR(500) NULL,
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `createBy` VARCHAR(50) NULL,
+    `updateBy` VARCHAR(50) NULL,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+
+    UNIQUE INDEX `positions_code_key`(`code`),
+    INDEX `positions_tenantId_idx`(`tenantId`),
+    PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- ============================================================================
--- 外键约束 (在建表之后添加, 避免循环依赖)
--- ============================================================================
-ALTER TABLE `users` ADD CONSTRAINT `users_role_id_fkey` FOREIGN KEY (`role_id`) REFERENCES `roles`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE `users` ADD CONSTRAINT `users_dept_id_fkey` FOREIGN KEY (`dept_id`) REFERENCES `departments`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
-ALTER TABLE `user_roles` ADD CONSTRAINT `user_roles_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE `user_roles` ADD CONSTRAINT `user_roles_role_id_fkey` FOREIGN KEY (`role_id`) REFERENCES `roles`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE `departments` ADD CONSTRAINT `departments_parent_id_fkey` FOREIGN KEY (`parent_id`) REFERENCES `departments`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE `departments` ADD CONSTRAINT `departments_leader_id_fkey` FOREIGN KEY (`leader_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
-ALTER TABLE `datasets` ADD CONSTRAINT `datasets_datasource_id_fkey` FOREIGN KEY (`datasource_id`) REFERENCES `datasources`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE `dashboards` ADD CONSTRAINT `dashboards_group_id_fkey` FOREIGN KEY (`group_id`) REFERENCES `dashboard_groups`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
-ALTER TABLE `dashboard_shares` ADD CONSTRAINT `dashboard_shares_dashboard_id_fkey` FOREIGN KEY (`dashboard_id`) REFERENCES `dashboards`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE `dashboard_shares` ADD CONSTRAINT `dashboard_shares_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE `dashboard_shares` ADD CONSTRAINT `dashboard_shares_role_id_fkey` FOREIGN KEY (`role_id`) REFERENCES `roles`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE `dashboard_favorites` ADD CONSTRAINT `dashboard_favorites_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE `dashboard_favorites` ADD CONSTRAINT `dashboard_favorites_dashboard_id_fkey` FOREIGN KEY (`dashboard_id`) REFERENCES `dashboards`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE `dashboard_groups` ADD CONSTRAINT `dashboard_groups_creator_id_fkey` FOREIGN KEY (`creator_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE `dashboard_templates` ADD CONSTRAINT `dashboard_templates_creator_id_fkey` FOREIGN KEY (`creator_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE `charts` ADD CONSTRAINT `charts_dataset_id_fkey` FOREIGN KEY (`dataset_id`) REFERENCES `datasets`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE `charts` ADD CONSTRAINT `charts_dashboard_id_fkey` FOREIGN KEY (`dashboard_id`) REFERENCES `dashboards`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
-ALTER TABLE `charts` ADD CONSTRAINT `charts_creator_id_fkey` FOREIGN KEY (`creator_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE `role_menus` ADD CONSTRAINT `role_menus_role_id_fkey` FOREIGN KEY (`role_id`) REFERENCES `roles`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE `role_menus` ADD CONSTRAINT `role_menus_menu_id_fkey` FOREIGN KEY (`menu_id`) REFERENCES `menus`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE `dict_items` ADD CONSTRAINT `dict_items_dict_id_fkey` FOREIGN KEY (`dict_id`) REFERENCES `dicts`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+-- CreateTable
+CREATE TABLE `scheduled_tasks` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(100) NOT NULL,
+    `cron` VARCHAR(50) NOT NULL,
+    `handler` VARCHAR(200) NOT NULL,
+    `params` JSON NULL,
+    `status` INTEGER NOT NULL DEFAULT 1,
+    `description` VARCHAR(500) NULL,
+    `lastRunAt` DATETIME(3) NULL,
+    `lastResult` VARCHAR(500) NULL,
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `createBy` VARCHAR(50) NULL,
+    `updateBy` VARCHAR(50) NULL,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
 
-SET FOREIGN_KEY_CHECKS = 1;
+    INDEX `scheduled_tasks_tenantId_idx`(`tenantId`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `materials` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(200) NOT NULL,
+    `type` VARCHAR(20) NOT NULL,
+    `fileName` VARCHAR(255) NOT NULL,
+    `originalName` VARCHAR(255) NOT NULL,
+    `mimeType` VARCHAR(100) NOT NULL,
+    `size` INTEGER NOT NULL DEFAULT 0,
+    `url` VARCHAR(500) NOT NULL,
+    `thumbnail` VARCHAR(500) NULL,
+    `width` INTEGER NULL,
+    `height` INTEGER NULL,
+    `description` VARCHAR(500) NULL,
+    `creatorId` INTEGER NOT NULL,
+    `tenantId` INTEGER NOT NULL DEFAULT 1,
+    `createBy` VARCHAR(50) NULL,
+    `updateBy` VARCHAR(50) NULL,
+    `del_flag` BOOLEAN NOT NULL DEFAULT false,
+    `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updated_at` DATETIME(3) NOT NULL,
+
+    INDEX `materials_creatorId_idx`(`creatorId`),
+    INDEX `materials_tenantId_idx`(`tenantId`),
+    INDEX `materials_del_flag_idx`(`del_flag`),
+    INDEX `materials_type_idx`(`type`),
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- AddForeignKey
+ALTER TABLE `users` ADD CONSTRAINT `users_roleId_fkey` FOREIGN KEY (`roleId`) REFERENCES `roles`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `users` ADD CONSTRAINT `users_deptId_fkey` FOREIGN KEY (`deptId`) REFERENCES `departments`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `user_roles` ADD CONSTRAINT `user_roles_userId_fkey` FOREIGN KEY (`userId`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `user_roles` ADD CONSTRAINT `user_roles_roleId_fkey` FOREIGN KEY (`roleId`) REFERENCES `roles`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `departments` ADD CONSTRAINT `departments_parentId_fkey` FOREIGN KEY (`parentId`) REFERENCES `departments`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `departments` ADD CONSTRAINT `departments_leaderId_fkey` FOREIGN KEY (`leaderId`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `datasources` ADD CONSTRAINT `datasources_creatorId_fkey` FOREIGN KEY (`creatorId`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `datasets` ADD CONSTRAINT `datasets_datasourceId_fkey` FOREIGN KEY (`datasourceId`) REFERENCES `datasources`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `datasets` ADD CONSTRAINT `datasets_creatorId_fkey` FOREIGN KEY (`creatorId`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `dataset_extracts` ADD CONSTRAINT `dataset_extracts_datasetId_fkey` FOREIGN KEY (`datasetId`) REFERENCES `datasets`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `dashboards` ADD CONSTRAINT `dashboards_groupId_fkey` FOREIGN KEY (`groupId`) REFERENCES `dashboard_groups`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `dashboards` ADD CONSTRAINT `dashboards_creatorId_fkey` FOREIGN KEY (`creatorId`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `dashboard_favorites` ADD CONSTRAINT `dashboard_favorites_userId_fkey` FOREIGN KEY (`userId`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `dashboard_favorites` ADD CONSTRAINT `dashboard_favorites_dashboardId_fkey` FOREIGN KEY (`dashboardId`) REFERENCES `dashboards`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `dashboard_shares` ADD CONSTRAINT `dashboard_shares_dashboardId_fkey` FOREIGN KEY (`dashboardId`) REFERENCES `dashboards`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `dashboard_shares` ADD CONSTRAINT `dashboard_shares_userId_fkey` FOREIGN KEY (`userId`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `dashboard_shares` ADD CONSTRAINT `dashboard_shares_roleId_fkey` FOREIGN KEY (`roleId`) REFERENCES `roles`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `charts` ADD CONSTRAINT `charts_datasetId_fkey` FOREIGN KEY (`datasetId`) REFERENCES `datasets`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `charts` ADD CONSTRAINT `charts_dashboardId_fkey` FOREIGN KEY (`dashboardId`) REFERENCES `dashboards`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `charts` ADD CONSTRAINT `charts_creatorId_fkey` FOREIGN KEY (`creatorId`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `role_menus` ADD CONSTRAINT `role_menus_roleId_fkey` FOREIGN KEY (`roleId`) REFERENCES `roles`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `role_menus` ADD CONSTRAINT `role_menus_menuId_fkey` FOREIGN KEY (`menuId`) REFERENCES `menus`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `dict_items` ADD CONSTRAINT `dict_items_dictId_fkey` FOREIGN KEY (`dictId`) REFERENCES `dicts`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `dashboard_groups` ADD CONSTRAINT `dashboard_groups_creatorId_fkey` FOREIGN KEY (`creatorId`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `dashboard_templates` ADD CONSTRAINT `dashboard_templates_creatorId_fkey` FOREIGN KEY (`creatorId`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE `materials` ADD CONSTRAINT `materials_creatorId_fkey` FOREIGN KEY (`creatorId`) REFERENCES `users`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;

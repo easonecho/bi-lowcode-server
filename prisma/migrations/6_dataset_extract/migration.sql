@@ -1,10 +1,12 @@
 -- ============================================================================
--- 迁移: 抽取模式
---   新增 dataset_extracts 表 (SQL 数据集结果物化快照, 与 datasets 1:1)
---   执行数据集的 execute 时优先读快照, 降低对源库的实时压力
--- 适配 MySQL 8.0+ (与 Prisma schema 中列名保持一致: 未 @map 的字段为驼峰列名)
+-- 迁移: 抽取模式（历史迁移 6）
+--   注意: `dataset_extracts` 已并入 0_init。
+--   原因: Prisma 按目录名字典序执行迁移，`12_dataset_extract_refresh` 会排在
+--   `6_dataset_extract` 之前；若该表不在 0_init 中，全新环境部署会在 12 处
+--   因「表不存在」中断。为兼容既有环境的迁移记录，不重命名历史目录，
+--   只把本迁移改为幂等建表（外键已由 0_init 创建，这里不再重复添加）。
 -- ============================================================================
-CREATE TABLE `dataset_extracts` (
+CREATE TABLE IF NOT EXISTS `dataset_extracts` (
   `id` INT NOT NULL AUTO_INCREMENT,
   `datasetId` INT NOT NULL,
   `columns` JSON NOT NULL COMMENT '原始列名数组',
@@ -16,8 +18,3 @@ CREATE TABLE `dataset_extracts` (
   UNIQUE INDEX `dataset_extracts_datasetId_key`(`datasetId`),
   PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci COMMENT='数据集抽取快照';
-
-ALTER TABLE `dataset_extracts`
-  ADD CONSTRAINT `dataset_extracts_datasetId_fkey`
-  FOREIGN KEY (`datasetId`) REFERENCES `datasets`(`id`)
-  ON DELETE CASCADE ON UPDATE CASCADE;

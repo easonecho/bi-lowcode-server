@@ -14,36 +14,59 @@ import { getRedis } from './redis'
 interface CacheEntry<V> {
   value: V
   expiresAt: number // timestamp ms
+  bytes: number
 }
 
 class LruTtlCache<K, V> {
   private map = new Map<K, CacheEntry<V>>()
+  private totalBytes = 0
   private readonly maxSize: number
+  private readonly maxBytes: number
   private readonly defaultTtlMs: number
   private readonly name: string
 
-  constructor(options: { maxSize?: number; defaultTtlMs?: number; name?: string } = {}) {
+  constructor(
+    options: { maxSize?: number; maxBytes?: number; defaultTtlMs?: number; name?: string } = {},
+  ) {
     this.maxSize = options.maxSize ?? 500
+    // 🔑 条数上限无法约束内存：单条数据集结果可能是几十 MB。
+    //   maxBytes 为 0 / 未设置时退化为仅按条数淘汰。
+    this.maxBytes = options.maxBytes ?? 0
     this.defaultTtlMs = options.defaultTtlMs ?? 5 * 60 * 1000
     this.name = options.name ?? 'LruTtlCache'
   }
 
-  set(key: K, value: V, ttlMs?: number): void {
+  /**
+   * @param bytes 该条目的近似字节数。未提供时按 1 计（等价于仅按条数限制）
+   */
+  set(key: K, value: V, ttlMs?: number, bytes = 1): void {
     const ttl = ttlMs ?? this.defaultTtlMs
     const expiresAt = Date.now() + ttl
 
-    if (this.map.has(key)) {
+    const existing = this.map.get(key)
+    if (existing) {
+      this.totalBytes -= existing.bytes
       this.map.delete(key)
     }
 
-    this.map.set(key, { value, expiresAt })
+    this.map.set(key, { value, expiresAt, bytes })
+    this.totalBytes += bytes
 
-    if (this.map.size > this.maxSize) {
-      const headKey = this.map.keys().next().value
-      if (headKey !== undefined) {
-        this.map.delete(headKey)
-      }
+    // 先按条数淘汰，再按字节上限淘汰（均从最久未使用的一端开始）
+    while (this.map.size > this.maxSize) {
+      this.evictOldest()
     }
+    while (this.maxBytes > 0 && this.totalBytes > this.maxBytes && this.map.size > 0) {
+      this.evictOldest()
+    }
+  }
+
+  private evictOldest(): void {
+    const headKey = this.map.keys().next().value
+    if (headKey === undefined) return
+    const entry = this.map.get(headKey)
+    if (entry) this.totalBytes -= entry.bytes
+    this.map.delete(headKey)
   }
 
   get(key: K): V | undefined {
@@ -51,6 +74,7 @@ class LruTtlCache<K, V> {
     if (!entry) return undefined
 
     if (entry.expiresAt <= Date.now()) {
+      this.totalBytes -= entry.bytes
       this.map.delete(key)
       return undefined
     }
@@ -61,13 +85,17 @@ class LruTtlCache<K, V> {
   }
 
   delete(key: K): boolean {
+    const entry = this.map.get(key)
+    if (!entry) return false
+    this.totalBytes -= entry.bytes
     return this.map.delete(key)
   }
 
   deleteByPrefix(prefix: string): number {
     let count = 0
-    for (const k of this.map.keys()) {
+    for (const [k, entry] of this.map.entries()) {
       if (typeof k === 'string' && k.startsWith(prefix)) {
+        this.totalBytes -= entry.bytes
         this.map.delete(k)
         count++
       }
@@ -80,10 +108,16 @@ class LruTtlCache<K, V> {
 
   clear(): void {
     this.map.clear()
+    this.totalBytes = 0
   }
 
   get size(): number {
     return this.map.size
+  }
+
+  /** 当前缓存占用的近似字节数 */
+  get bytes(): number {
+    return this.totalBytes
   }
 
   purgeExpired(): number {
@@ -91,6 +125,7 @@ class LruTtlCache<K, V> {
     let count = 0
     for (const [k, v] of this.map.entries()) {
       if (v.expiresAt <= now) {
+        this.totalBytes -= v.bytes
         this.map.delete(k)
         count++
       }
@@ -107,6 +142,8 @@ export type DatasetQueryResult = { columns: string[]; rows: any[]; rowCount: num
 
 export const datasetQueryCache = new LruTtlCache<string, DatasetQueryResult>({
   maxSize: 300,
+  // 结果集单条可达数十 MB，必须同时限制总字节数，避免 300 条撑爆进程内存
+  maxBytes: 128 * 1024 * 1024,
   defaultTtlMs: 5 * 60 * 1000,
   name: 'DatasetQueryCache',
 })
@@ -136,7 +173,7 @@ export async function getDatasetCache(cacheKey: string): Promise<DatasetQueryRes
     if (!raw) return undefined
     const parsed = JSON.parse(raw) as DatasetQueryResult
     // 回填 L1, TTL 使用默认值; L2 自身 TTL 由写入时控制
-    datasetQueryCache.set(cacheKey, parsed)
+    datasetQueryCache.set(cacheKey, parsed, undefined, Buffer.byteLength(raw))
     logger.debug({ cacheKey }, '数据集缓存 L2 命中并回填 L1')
     return parsed
   } catch (err) {
@@ -149,11 +186,13 @@ export async function getDatasetCache(cacheKey: string): Promise<DatasetQueryRes
  * 写入数据集缓存: L1 同步写入, L2 异步写入 (失败不影响主流程)
  */
 export function setDatasetCache(cacheKey: string, value: DatasetQueryResult, ttlMs: number): void {
-  datasetQueryCache.set(cacheKey, value, ttlMs)
+  // 序列化一次，既用于 Redis 写入，也用于 L1 字节计量
+  const serialized = JSON.stringify(value)
+  datasetQueryCache.set(cacheKey, value, ttlMs, Buffer.byteLength(serialized))
 
   const redis = getRedis()
   if (!redis) return
-  redis.set(redisCacheKey(cacheKey), JSON.stringify(value), 'PX', ttlMs).catch((err) => {
+  redis.set(redisCacheKey(cacheKey), serialized, 'PX', ttlMs).catch((err) => {
     logger.warn({ err, cacheKey }, 'Redis 缓存写入失败, 仅保留 L1')
   })
 }

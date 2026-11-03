@@ -29,6 +29,7 @@ import {
   columnPermissionParamsSchema,
 } from './dataset.dto'
 import { datasetService } from './dataset.service'
+import { DEFAULT_QUERY_LIMIT } from './dataset-helpers'
 import { rowPermissionService } from './row-permission.service'
 import { columnPermissionService } from './column-permission.service'
 
@@ -84,10 +85,11 @@ router.delete('/:id', requirePermission('dataset:delete'), validate(idParamSchem
   ctx.body = ResponseUtil.success(null, '删除成功')
 })
 
-/** POST /api/datasets/preview 预览 SQL (无需已有数据集; 支持 params) */
+/** POST /api/datasets/preview 预览 SQL (无需已有数据集; 支持 params)
+ *  🔑 需要 dataset:edit: 该接口可对任意数据源执行临时 SQL, 仅查看权限不应具备 */
 router.post(
   '/preview',
-  requirePermission('dataset:view'),
+  requirePermission('dataset:edit'),
   validate(previewDatasetSchema),
   async (ctx) => {
     const { userId } = ctx.state.user as JwtPayload
@@ -104,8 +106,13 @@ router.post(
   validate(executeDatasetSchema),
   async (ctx) => {
     const body = (ctx.request.body || {}) as any
+    // 🔑 未显式传 limit 时使用默认 5000，避免把整表拉回内存
     ctx.body = ResponseUtil.success(
-      await datasetService.execute(ctx.params.id as any, body.limit, body.params),
+      await datasetService.execute(
+        ctx.params.id as any,
+        body.limit ?? DEFAULT_QUERY_LIMIT,
+        body.params,
+      ),
     )
   },
 )

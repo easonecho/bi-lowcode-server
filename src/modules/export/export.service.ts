@@ -84,7 +84,8 @@ export async function exportDataset(
   opts?: { limit?: number; filename?: string },
 ): Promise<ExportResult> {
   const dataset = await datasetService.getById(datasetId)
-  const { columns, rows } = await datasetService.execute(datasetId, opts?.limit || 50000)
+  // 与 execute 的硬上限保持一致，避免传入 50000 后被静默截断为 10000
+  const { columns, rows } = await datasetService.execute(datasetId, opts?.limit || 10000)
 
   let body: string | Buffer
   let contentType: string

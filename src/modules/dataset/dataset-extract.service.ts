@@ -18,7 +18,7 @@ import { getTenantId, ensureTenantScope } from '../../utils/request-context'
 import { ensureDataScope } from '../../utils/data-scope'
 import { invalidateDatasetCache } from '../../utils/cache'
 import { getById } from './dataset-crud.service'
-import { applyParamsToSql, configErrorMsg } from './dataset-helpers'
+import { applyLimitToSql, applyParamsToSql, configErrorMsg } from './dataset-helpers'
 import { isValidCron } from '../../utils/cron'
 import { shouldRunExtract } from '../../utils/extract-refresh'
 
@@ -66,11 +66,21 @@ interface SnapshotSource {
 async function materializeSnapshot(ds: SnapshotSource) {
   const cfg = await datasourceService.getDsConfigForQuery(ds.datasourceId)
   const paramDefs = Array.isArray(ds.params) ? (ds.params as ParamDef[]) : []
+  // 🔑 抽取/定时刷新没有请求参数上下文，只能依赖参数默认值。
+  //   必填参数缺默认值时直接给出可操作的错误，避免绑定 NULL 后产出失真快照。
+  for (const def of paramDefs) {
+    if (def.required && def.defaultValue === undefined) {
+      throw new BizException(
+        ErrorCode.PARAM_ERROR,
+        `抽取模式要求必填参数 "${def.name}" 设置默认值，否则无法在定时任务中执行`,
+      )
+    }
+  }
   const { sql: paramSql, values: paramVals } = applyParamsToSql(ds.sql, {}, paramDefs)
   const sqlBody = paramSql.trim().replace(/;$/, '')
-  // 多取 1 行用于判断是否被截断
-  const finalSql = `${sqlBody} LIMIT ?`
-  const values = [...paramVals, MAX_EXTRACT_ROWS + 1]
+  // 多取 1 行用于判断是否被截断；原 SQL 自带 LIMIT 时由 helper 包一层子查询
+  const finalSql = applyLimitToSql(sqlBody, MAX_EXTRACT_ROWS + 1)
+  const values = paramVals.length > 0 ? paramVals : undefined
 
   let rawRows: any[]
   try {

@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   applyFieldConfig,
+  applyLimitToSql,
   applyParamsToSql,
   configErrorMsg,
   convertType,
@@ -188,6 +189,31 @@ describe('sanitizeLimit', () => {
     expect(sanitizeLimit('10')).toBe(10)
     expect(sanitizeLimit(10001)).toBe(10000)
     expect(sanitizeLimit(10000)).toBe(10000)
+  })
+})
+
+describe('applyLimitToSql', () => {
+  it('无 LIMIT 时直接追加', () => {
+    expect(applyLimitToSql('SELECT * FROM t', 5000)).toBe('SELECT * FROM t LIMIT 5000')
+    expect(applyLimitToSql('SELECT * FROM t;  ', 10)).toBe('SELECT * FROM t LIMIT 10')
+  })
+
+  it('已有 LIMIT 时包一层子查询, 避免双 LIMIT', () => {
+    expect(applyLimitToSql('SELECT * FROM t LIMIT 10', 5000)).toBe(
+      'SELECT * FROM (SELECT * FROM t LIMIT 10) AS bi_limit_src LIMIT 5000',
+    )
+    expect(applyLimitToSql('SELECT * FROM t LIMIT ? OFFSET ?', 20)).toBe(
+      'SELECT * FROM (SELECT * FROM t LIMIT ? OFFSET ?) AS bi_limit_src LIMIT 20',
+    )
+    expect(applyLimitToSql('SELECT * FROM t LIMIT 5, 10', 100)).toBe(
+      'SELECT * FROM (SELECT * FROM t LIMIT 5, 10) AS bi_limit_src LIMIT 100',
+    )
+  })
+
+  it('不误判子查询中的 LIMIT', () => {
+    expect(
+      applyLimitToSql('SELECT * FROM (SELECT * FROM t LIMIT 10) sub WHERE sub.a > 1', 5000),
+    ).toBe('SELECT * FROM (SELECT * FROM t LIMIT 10) sub WHERE sub.a > 1 LIMIT 5000')
   })
 })
 

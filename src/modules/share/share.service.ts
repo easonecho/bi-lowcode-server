@@ -169,10 +169,30 @@ export async function getPublicDashboard(token: string, password?: string) {
 }
 
 /**
+ * 以看板创建者身份构建取数上下文。
+ * 匿名分享页没有登录态，但 RLS 必须按创建者的角色/本人规则过滤，
+ * 否则只能命中「全员」规则，会把角色/本人限定的数据暴露给匿名访问者。
+ */
+async function buildShareContext(d: { creatorId: number; tenantId: number }) {
+  const user = await prisma.user.findUnique({
+    where: { id: d.creatorId },
+    include: { role: true, userRoles: true },
+  })
+  return {
+    tenantId: d.tenantId,
+    userId: d.creatorId,
+    roleId: user?.roleId ?? 2,
+    dsType: user?.role?.dsType ?? 'all',
+    roleIds: user ? Array.from(new Set([user.roleId, ...user.userRoles.map((r) => r.roleId)])) : [],
+    username: user?.username ?? 'public-share',
+  }
+}
+
+/**
  * 公开数据集取数 (匿名访问, 供分享页/嵌入页图表使用)
  * 安全约束:
  *   - 仅允许该看板 layout 中实际绑定的数据集, 防止枚举拖库
- *   - 以匿名上下文执行: 仅 tenantId, userId/roleId=0 → RLS 只命中「全员」规则
+ *   - 以看板创建者身份执行 RLS/数据范围，避免匿名用户绕过行级权限
  */
 export async function executePublicDataset(
   token: string,
@@ -185,17 +205,8 @@ export async function executePublicDataset(
   }
 
   const limit = Math.min(Math.max(opts.limit ?? 5000, 1), 10000)
-  return runWithContext(
-    {
-      tenantId: d.tenantId,
-      userId: 0,
-      roleId: 0,
-      roleIds: [],
-      dsType: 'all',
-      username: 'public-share',
-    },
-    () => datasetService.execute(datasetId, limit),
-  )
+  const context = await buildShareContext(d)
+  return runWithContext(context, () => datasetService.execute(datasetId, limit))
 }
 
 /**
@@ -211,17 +222,8 @@ export async function queryPublicDataset(
     throw BizException.notFound(ErrorCode.DATASET_NOT_FOUND)
   }
 
-  return runWithContext(
-    {
-      tenantId: d.tenantId,
-      userId: 0,
-      roleId: 0,
-      roleIds: [],
-      dsType: 'all',
-      username: 'public-share',
-    },
-    () => datasetService.query(datasetId, opts.spec),
-  )
+  const context = await buildShareContext(d)
+  return runWithContext(context, () => datasetService.query(datasetId, opts.spec))
 }
 
 export const shareService = {

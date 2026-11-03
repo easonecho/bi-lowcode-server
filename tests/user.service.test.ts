@@ -6,13 +6,13 @@
 import bcrypt from 'bcryptjs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const findUnique = vi.fn()
+const findFirst = vi.fn()
 const update = vi.fn()
 
 vi.mock('../src/config/prisma', () => ({
   prisma: {
     user: {
-      findUnique: (...args: unknown[]) => findUnique(...args),
+      findFirst: (...args: unknown[]) => findFirst(...args),
       update: (...args: unknown[]) => update(...args),
     },
   },
@@ -20,20 +20,22 @@ vi.mock('../src/config/prisma', () => ({
 
 const { userService, resetPassword } = await import('../src/modules/user/user.service')
 const { ErrorCode } = await import('../src/constants/error-code')
+const { runWithContext } = await import('../src/utils/request-context')
 
-const baseUser = { id: 7, username: 'zhangsan', password: 'old-hash', deleted: false }
+const baseUser = { id: 7, username: 'zhangsan', password: 'old-hash', deleted: false, tenantId: 1 }
+const tenantCtx = { tenantId: 1, userId: 1, roleId: 1, dsType: 'all' }
 
 describe('userService.resetPassword', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    findUnique.mockResolvedValue(baseUser)
+    findFirst.mockResolvedValue(baseUser)
     update.mockImplementation(({ data }: { data: Record<string, unknown> }) =>
       Promise.resolve({ ...baseUser, ...data }),
     )
   })
 
   it('新密码哈希后落库，可用原密码校验通过，且响应不带出 password', async () => {
-    const result = await resetPassword(7, 'newPass123', 1)
+    const result = await runWithContext(tenantCtx, () => resetPassword(7, 'newPass123', 1))
     const payload = update.mock.calls[0][0] as { where: unknown; data: Record<string, unknown> }
 
     expect(payload.where).toEqual({ id: 7 })
@@ -43,8 +45,10 @@ describe('userService.resetPassword', () => {
   })
 
   it('目标用户不存在时抛出 USER_NOT_FOUND，且不写库', async () => {
-    findUnique.mockResolvedValue(null)
-    await expect(resetPassword(999, 'newPass123', 1)).rejects.toMatchObject({
+    findFirst.mockResolvedValue(null)
+    await expect(
+      runWithContext(tenantCtx, () => resetPassword(999, 'newPass123', 1)),
+    ).rejects.toMatchObject({
       code: ErrorCode.USER_NOT_FOUND,
       statusCode: 404,
     })
@@ -52,8 +56,10 @@ describe('userService.resetPassword', () => {
   })
 
   it('已软删除的用户同样视为不存在', async () => {
-    findUnique.mockResolvedValue({ ...baseUser, deleted: true })
-    await expect(resetPassword(7, 'newPass123', 1)).rejects.toMatchObject({
+    findFirst.mockResolvedValue({ ...baseUser, deleted: true })
+    await expect(
+      runWithContext(tenantCtx, () => resetPassword(7, 'newPass123', 1)),
+    ).rejects.toMatchObject({
       code: ErrorCode.USER_NOT_FOUND,
     })
     expect(update).not.toHaveBeenCalled()

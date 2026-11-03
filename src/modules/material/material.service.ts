@@ -6,9 +6,8 @@
  */
 import path from 'path'
 import fs from 'fs'
-import { PrismaClient } from '@prisma/client'
-
-const prisma = new PrismaClient()
+import { prisma } from '../../config/prisma'
+import { getTenantId } from '../../utils/request-context'
 
 /** 素材存储根目录 (项目根 / uploads) */
 const UPLOAD_DIR = path.resolve(process.cwd(), 'uploads')
@@ -62,7 +61,7 @@ export const materialService = {
   async list(query: { page?: string; pageSize?: string; type?: string; keyword?: string }) {
     const page = Math.max(1, parseInt(query.page || '1', 10))
     const pageSize = Math.min(100, Math.max(1, parseInt(query.pageSize || '20', 10)))
-    const where: any = { deleted: false }
+    const where: any = { deleted: false, tenantId: getTenantId() }
     if (query.type && ['video', 'image', 'decor'].includes(query.type)) {
       where.type = query.type
     }
@@ -87,7 +86,7 @@ export const materialService = {
   /** 详情 */
   async getById(id: number) {
     const material = await prisma.material.findFirst({
-      where: { id, deleted: false },
+      where: { id, deleted: false, tenantId: getTenantId() },
     })
     if (!material) {
       const e: any = new Error('素材不存在')
@@ -133,7 +132,7 @@ export const materialService = {
         thumbnail,
         description: opts.description || null,
         creatorId: userId,
-        tenantId: 1,
+        tenantId: getTenantId(),
         createBy: username,
       },
     })
@@ -142,7 +141,9 @@ export const materialService = {
 
   /** 逻辑删除 + 物理删除文件 */
   async remove(id: number) {
-    const material = await prisma.material.findFirst({ where: { id, deleted: false } })
+    const material = await prisma.material.findFirst({
+      where: { id, deleted: false, tenantId: getTenantId() },
+    })
     if (!material) {
       const e: any = new Error('素材不存在')
       e.status = 404
@@ -165,7 +166,9 @@ export const materialService = {
   async getFilePath(
     id: number,
   ): Promise<{ filePath: string; originalName: string; mimeType: string }> {
-    const material = await prisma.material.findFirst({ where: { id, deleted: false } })
+    const material = await prisma.material.findFirst({
+      where: { id, deleted: false, tenantId: getTenantId() },
+    })
     if (!material) {
       const e: any = new Error('素材不存在')
       e.status = 404

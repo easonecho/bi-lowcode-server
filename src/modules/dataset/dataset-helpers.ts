@@ -208,12 +208,37 @@ export function normalizeFieldDefs(fields: unknown): FieldDef[] | undefined {
   return undefined
 }
 
+/** 外部查询默认返回行数：避免未传 limit 时把整表拉回应用内存 */
+export const DEFAULT_QUERY_LIMIT = 5000
+/** 单次查询硬上限：DTO、缓存 key、SQL LIMIT 统一使用该值 */
+export const MAX_QUERY_LIMIT = 10000
+
 export function sanitizeLimit(limit: unknown): number | null {
   if (limit === undefined || limit === null) return null
   const n = typeof limit === 'number' ? limit : parseInt(String(limit), 10)
   if (!Number.isFinite(n) || n <= 0) return null
-  if (n > 10000) return 10000
+  if (n > MAX_QUERY_LIMIT) return MAX_QUERY_LIMIT
   return Math.floor(n)
+}
+
+/** 判断 SQL 末尾是否已有顶层 LIMIT (支持 `LIMIT 10`、`LIMIT ?`、`LIMIT 10 OFFSET 5`) */
+export function sqlHasTrailingLimit(sql: string): boolean {
+  const body = sql.trim().replace(/;+\s*$/, '')
+  return /\bLIMIT\s+(?:\d+|\?)(?:\s*,\s*(?:\d+|\?))?(?:\s+OFFSET\s+(?:\d+|\?))?\s*$/i.test(body)
+}
+
+/**
+ * 给 SQL 追加行数限制。
+ * - 原 SQL 已有 LIMIT 时包一层子查询，避免出现 `LIMIT 10 LIMIT 5000` 语法错误
+ * - 参数化占位符由调用方继续放在 values 中，这里只拼接安全的整数字面量
+ */
+export function applyLimitToSql(sql: string, limit: number): string {
+  const body = sql.trim().replace(/;+\s*$/, '')
+  const safeLimit = Math.max(1, Math.floor(limit))
+  if (sqlHasTrailingLimit(body)) {
+    return `SELECT * FROM (${body}) AS bi_limit_src LIMIT ${safeLimit}`
+  }
+  return `${body} LIMIT ${safeLimit}`
 }
 
 export function configErrorMsg(err: any): string | undefined {
