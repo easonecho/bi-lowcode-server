@@ -12,6 +12,7 @@ import { prisma } from './config/prisma'
 import logger from './utils/logger'
 import { initRedis, closeRedis } from './utils/redis'
 import { startScheduler, stopScheduler } from './utils/scheduler'
+import { flushOperationLogs } from './modules/operation-log/operation-log.writer'
 
 /**
  * 启动服务
@@ -40,6 +41,8 @@ async function startServer(): Promise<void> {
       logger.info({ signal }, '收到关闭信号,正在关闭服务...')
       stopScheduler()
       server.close()
+      // 先把内存中的审计日志刷盘, 再断开数据库
+      await flushOperationLogs()
       await closeRedis()
       await prisma.$disconnect()
       logger.info('服务已关闭')

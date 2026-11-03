@@ -6,6 +6,7 @@
  */
 import path from 'path'
 import fs from 'fs'
+import { createHash } from 'crypto'
 import { prisma } from '../../config/prisma'
 import { getTenantId } from '../../utils/request-context'
 
@@ -56,6 +57,23 @@ function genFileName(originalName: string): string {
   return `${ts}-${rand}${ext}`
 }
 
+/** 计算上传文件 SHA-256: buffer 直接计算, 磁盘文件流式计算避免大视频占满内存 */
+function hashUploadedFile(file: any): Promise<string | null> {
+  if (file.buffer && Buffer.isBuffer(file.buffer)) {
+    return Promise.resolve(createHash('sha256').update(file.buffer).digest('hex'))
+  }
+  if (file.path && fs.existsSync(file.path)) {
+    return new Promise((resolve, reject) => {
+      const hasher = createHash('sha256')
+      fs.createReadStream(file.path)
+        .on('data', (chunk) => hasher.update(chunk))
+        .on('error', reject)
+        .on('end', () => resolve(hasher.digest('hex')))
+    })
+  }
+  return Promise.resolve(null)
+}
+
 export const materialService = {
   /** 分页列表 (支持 type 筛选 + 关键词搜索) */
   async list(query: { page?: string; pageSize?: string; type?: string; keyword?: string }) {
@@ -96,7 +114,7 @@ export const materialService = {
     return toDTO(material)
   },
 
-  /** 创建 (上传文件后调用) */
+  /** 创建 (上传文件后调用); 同租户相同 SHA-256 复用已有物理文件 */
   async create(
     file: any,
     userId: number,
@@ -104,21 +122,46 @@ export const materialService = {
     opts: { name?: string; type?: string; description?: string },
   ) {
     ensureUploadDir()
-    const fileName = genFileName(file.originalname)
-    const targetPath = path.join(UPLOAD_DIR, fileName)
-    // koa-multer 用 dest 时 file.path 已是最终路径; 用 memoryStorage 时 file.buffer 需写入
-    if (file.buffer) {
-      fs.writeFileSync(targetPath, file.buffer)
-    } else if (file.path && fs.existsSync(file.path)) {
-      // dest 模式: 文件已在临时目录, 移动到目标
-      const tmp = file.path
-      fs.renameSync(tmp, targetPath)
+    const tenantId = getTenantId()
+    const hash = await hashUploadedFile(file)
+
+    // 🔑 内容去重: 同租户已存在相同文件时只新增素材记录, 复用 fileName/url, 不重复占用磁盘
+    const existing =
+      hash !== null
+        ? await prisma.material.findFirst({
+            where: { tenantId, hash, deleted: false },
+            orderBy: { id: 'asc' },
+          })
+        : null
+
+    let fileName: string
+    if (existing) {
+      fileName = existing.fileName
+      // 清理本次上传的临时文件 (尚未写入 uploads)
+      if (file.path && fs.existsSync(file.path)) {
+        try {
+          fs.unlinkSync(file.path)
+        } catch {
+          /* ignore */
+        }
+      }
+    } else {
+      fileName = genFileName(file.originalname)
+      const targetPath = path.join(UPLOAD_DIR, fileName)
+      // koa-multer 用 dest 时 file.path 已是最终路径; 用 memoryStorage 时 file.buffer 需写入
+      if (file.buffer) {
+        fs.writeFileSync(targetPath, file.buffer)
+      } else if (file.path && fs.existsSync(file.path)) {
+        // dest 模式: 文件已在临时目录, 移动到目标
+        fs.renameSync(file.path, targetPath)
+      }
     }
+
     const mimeType = file.mimetype || 'application/octet-stream'
     const type = opts.type || inferType(mimeType, file.originalname)
     const url = `/uploads/${fileName}`
     // 图片素材: 缩略图 = 自身 url; 其他暂无缩略图
-    const thumbnail = type === 'image' ? url : null
+    const thumbnail = existing?.thumbnail ?? (type === 'image' ? url : null)
 
     const material = await prisma.material.create({
       data: {
@@ -128,18 +171,19 @@ export const materialService = {
         originalName: file.originalname,
         mimeType,
         size: file.size || 0,
+        hash,
         url,
         thumbnail,
         description: opts.description || null,
         creatorId: userId,
-        tenantId: getTenantId(),
+        tenantId,
         createBy: username,
       },
     })
     return toDTO(material)
   },
 
-  /** 逻辑删除 + 物理删除文件 */
+  /** 逻辑删除 + 物理删除文件 (仍有其他素材引用同一文件时保留) */
   async remove(id: number) {
     const material = await prisma.material.findFirst({
       where: { id, deleted: false, tenantId: getTenantId() },
@@ -154,9 +198,12 @@ export const materialService = {
       where: { id },
       data: { deleted: true },
     })
-    // 物理删除文件
+    // 内容去重后多个素材记录可能共享同一物理文件, 仅当无其他引用时才删除
+    const otherRefs = await prisma.material.count({
+      where: { fileName: material.fileName, deleted: false },
+    })
     const filePath = path.join(UPLOAD_DIR, material.fileName)
-    if (fs.existsSync(filePath)) {
+    if (otherRefs === 0 && fs.existsSync(filePath)) {
       fs.unlinkSync(filePath)
     }
     return true

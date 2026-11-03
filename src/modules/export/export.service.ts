@@ -5,9 +5,13 @@
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
 import { datasetService } from '../dataset/dataset.service'
+import { MAX_QUERY_LIMIT } from '../dataset/dataset-helpers'
 import { chartService } from '../chart/chart.service'
 import logger from '../../utils/logger'
 import ExcelJS from 'exceljs'
+
+/** 导出行数上限: 与数据集查询硬上限保持一致 */
+const MAX_EXPORT_ROWS = MAX_QUERY_LIMIT
 
 /** 导出文件类型 */
 export type ExportFormat = 'csv' | 'json' | 'xlsx'
@@ -17,6 +21,10 @@ export interface ExportResult {
   filename: string
   contentType: string
   body: string | Buffer
+  /** 实际导出行数 */
+  rowCount: number
+  /** 是否因行数上限被截断 (前端可提示用户缩小筛选范围) */
+  truncated: boolean
 }
 
 function rowsToCsv(columns: string[], rows: any[]): string {
@@ -85,7 +93,10 @@ export async function exportDataset(
 ): Promise<ExportResult> {
   const dataset = await datasetService.getById(datasetId)
   // 与 execute 的硬上限保持一致，避免传入 50000 后被静默截断为 10000
-  const { columns, rows } = await datasetService.execute(datasetId, opts?.limit || 10000)
+  const { columns, rows, truncated } = (await datasetService.execute(
+    datasetId,
+    opts?.limit || MAX_EXPORT_ROWS,
+  )) as { columns: string[]; rows: any[]; truncated?: boolean }
 
   let body: string | Buffer
   let contentType: string
@@ -106,6 +117,8 @@ export async function exportDataset(
     filename: buildFilename((dataset as any).name || 'dataset', format, opts?.filename),
     contentType,
     body,
+    rowCount: rows.length,
+    truncated: !!truncated,
   }
 }
 
@@ -116,8 +129,8 @@ export async function exportChart(
   opts?: { limit?: number; filename?: string },
 ): Promise<ExportResult> {
   const chart = await chartService.getById(chartId)
-  const result = await chartService.queryData(chartId, opts?.limit || 10000)
-  const { columns, rows } = result as any
+  const result = await chartService.queryData(chartId, opts?.limit || MAX_EXPORT_ROWS)
+  const { columns, rows, truncated } = result as any
 
   if (!columns || !rows) {
     throw new BizException(ErrorCode.EXPORT_FAILED, '图表数据为空, 无法导出')
@@ -142,6 +155,8 @@ export async function exportChart(
     filename: buildFilename((chart as any).name || 'chart', format, opts?.filename),
     contentType,
     body,
+    rowCount: rows.length,
+    truncated: !!truncated,
   }
 }
 

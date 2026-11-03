@@ -68,6 +68,9 @@ model User {
   @@index([deptId])
   @@index([tenantId])
   @@index([deleted])
+  // 租户 + 软删除过滤 / 列表按创建时间排序 (高频列表查询)
+  @@index([tenantId, deleted])
+  @@index([tenantId, createdAt])
 }
 
 // 角色模型 (RBAC 权限控制)
@@ -96,6 +99,7 @@ model Role {
 
   @@map("roles")
   @@index([tenantId])
+  @@index([tenantId, deleted])
 }
 
 // 用户-角色关联表 (P0: 多对多, 支持一人多角色)
@@ -142,6 +146,7 @@ model Department {
   @@map("departments")
   @@index([parentId])
   @@index([tenantId])
+  @@index([tenantId, parentId])
 }
 
 // ============================================================================
@@ -177,6 +182,8 @@ model Datasource {
   @@index([creatorId])
   @@index([tenantId])
   @@index([deleted])
+  @@index([tenantId, deleted])
+  @@index([tenantId, createdAt])
 }
 
 // ============================================================================
@@ -221,6 +228,8 @@ model Dataset {
   @@index([creatorId])
   @@index([tenantId])
   @@index([deleted])
+  @@index([tenantId, deleted])
+  @@index([tenantId, createdAt])
 }
 
 /// 文件数据集 (Excel/CSV) 解析后的数据快照, 与 Dataset 1:1
@@ -282,6 +291,7 @@ model RowPermission {
   @@map("row_permissions")
   @@index([datasetId])
   @@index([tenantId])
+  @@index([datasetId, enabled])
 }
 
 /// 数据集列级权限 (字段隐藏) 规则: 命中规则的用户将看不到配置的字段
@@ -307,6 +317,7 @@ model ColumnPermission {
   @@map("column_permissions")
   @@index([datasetId])
   @@index([tenantId])
+  @@index([datasetId, enabled])
 }
 
 // ============================================================================
@@ -348,6 +359,8 @@ model Dashboard {
   @@index([creatorId])
   @@index([tenantId])
   @@index([deleted])
+  @@index([tenantId, deleted])
+  @@index([tenantId, createdAt])
 }
 
 // 仪表板收藏 (4.4 新增: 用户与看板的收藏关系)
@@ -409,6 +422,7 @@ model DashboardVersion {
   @@index([creatorId])
   @@index([tenantId])
   @@index([deleted])
+  @@index([tenantId, dashboardId])
 }
 
 /// 看板使用事件 (使用分析埋点: 每次打开看板记录一条)
@@ -458,6 +472,8 @@ model Chart {
   @@index([creatorId])
   @@index([tenantId])
   @@index([deleted])
+  @@index([datasetId, createdAt])
+  @@index([tenantId, deleted])
 }
 
 // ============================================================================
@@ -485,6 +501,8 @@ model OperationLog {
   @@index([userId])
   @@index([module])
   @@index([createdAt])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, module])
 }
 
 // ============================================================================
@@ -521,6 +539,7 @@ model Menu {
   @@index([parentId])
   @@index([tenantId])
   @@index([menuType])
+  @@index([tenantId, parentId])
 }
 
 // 角色-菜单关联表
@@ -621,6 +640,8 @@ model DashboardTemplate {
   @@index([deleted])
   @@index([category])
   @@index([isSystem])
+  @@index([tenantId, deleted])
+  @@index([isSystem, isPublic])
 }
 // ============================================================================
 // P2-4 新增: 系统配置 / 岗位管理 / 定时任务
@@ -689,6 +710,7 @@ model Material {
   originalName String  @db.VarChar(255)             // 原始上传文件名
   mimeType    String   @db.VarChar(100)             // MIME 类型
   size        Int      @default(0)                  // 文件大小 (字节)
+  hash        String?  @db.VarChar(64)              // SHA-256 (同租户重复文件复用)
   url         String   @db.VarChar(500)             // 访问 URL (/uploads/xxx.mp4)
   thumbnail   String?  @db.VarChar(500)             // 缩略图 URL
   width       Int?                                  // 宽度 (px)
@@ -707,6 +729,8 @@ model Material {
   @@index([tenantId])
   @@index([deleted])
   @@index([type])
+  @@index([tenantId, deleted, type])
+  @@index([tenantId, hash])
 }
 
 // ============================================================================
@@ -745,6 +769,7 @@ model AlertRule {
   @@index([datasetId])
   @@index([tenantId])
   @@index([deleted])
+  @@index([tenantId, enabled])
 }
 
 /// 告警事件: 规则触发后的记录
@@ -765,6 +790,7 @@ model AlertEvent {
   @@index([ruleId])
   @@index([tenantId])
   @@index([status])
+  @@index([tenantId, status, createdAt])
 }
 
 // ============================================================================
@@ -802,6 +828,7 @@ model ReportSubscription {
   @@index([dashboardId])
   @@index([tenantId])
   @@index([deleted])
+  @@index([tenantId, enabled])
 }
 
 /// 报表投递记录: 每次定时执行生成的快照
@@ -826,4 +853,5 @@ model ReportDelivery {
   @@index([dashboardId])
   @@index([tenantId])
   @@index([readFlag])
+  @@index([tenantId, readFlag, createdAt])
 }

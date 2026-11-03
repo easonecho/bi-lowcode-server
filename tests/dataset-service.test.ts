@@ -14,6 +14,7 @@ const PUBLIC_METHODS = [
   'previewSql',
   'execute',
   'query',
+  'fetchPage',
   'uploadFile',
   'replaceFileData',
   'getExtractInfo',

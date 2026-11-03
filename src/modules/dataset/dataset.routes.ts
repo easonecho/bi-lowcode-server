@@ -18,6 +18,7 @@ import {
   updateDatasetSchema,
   previewDatasetSchema,
   executeDatasetSchema,
+  pageDatasetSchema,
   queryDatasetSchema,
   updateExtractRefreshSchema,
   validateCalcExpressionSchema,
@@ -113,6 +114,35 @@ router.post(
         body.limit ?? DEFAULT_QUERY_LIMIT,
         body.params,
       ),
+    )
+  },
+)
+
+/** POST /api/datasets/:id/rows 服务端分页取行 (表格组件使用) */
+router.post(
+  '/:id/rows',
+  requirePermission('dataset:view'),
+  validate(pageDatasetSchema),
+  async (ctx) => {
+    const body = (ctx.request.body || {}) as {
+      offset?: number
+      limit?: number
+      params?: Record<string, any>
+      sortBy?: string
+      sortOrder?: 'asc' | 'desc'
+      filters?: any[]
+      withTotal?: boolean
+    }
+    ctx.body = ResponseUtil.success(
+      await datasetService.fetchPage(ctx.params.id as any, {
+        offset: body.offset,
+        limit: body.limit,
+        params: body.params,
+        sortBy: body.sortBy,
+        sortOrder: body.sortOrder,
+        filters: body.filters,
+        withTotal: body.withTotal,
+      }),
     )
   },
 )

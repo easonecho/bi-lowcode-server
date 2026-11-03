@@ -127,7 +127,7 @@ app.use(
     },
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Trace-Id', 'X-CSRF-Token'],
-    exposeHeaders: ['X-Trace-Id'],
+    exposeHeaders: ['X-Trace-Id', 'X-Export-Row-Count', 'X-Export-Truncated', 'Content-Disposition'],
     credentials: true,
     maxAge: 86400,
   }),

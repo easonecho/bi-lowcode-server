@@ -5,26 +5,24 @@ import Router from '@koa/router'
 import { validate } from '../../middleware/validate'
 import { requirePermission } from '../../middleware/role'
 import { exportDatasetSchema, exportChartSchema } from './export.dto'
-import { exportService } from './export.service'
+import { exportService, type ExportResult } from './export.service'
 import logger from '../../utils/logger'
 import { recordExportFailure } from '../../utils/metrics'
 import type { Context } from 'koa'
 
 const router = new Router({ prefix: '/api/export' })
 
-function setDownloadHeaders(
-  ctx: Context,
-  filename: string,
-  contentType: string,
-  body: string | Buffer,
-) {
-  ctx.set('Content-Type', contentType)
+function setDownloadHeaders(ctx: Context, r: ExportResult) {
+  ctx.set('Content-Type', r.contentType)
   ctx.set(
     'Content-Disposition',
-    `attachment; filename="${encodeURIComponent(filename)}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    `attachment; filename="${encodeURIComponent(r.filename)}"; filename*=UTF-8''${encodeURIComponent(r.filename)}`,
   )
-  ctx.set('Content-Length', Buffer.byteLength(body).toString())
-  ctx.body = body
+  // 导出上限提示: 前端读取响应头后提示用户「已截断, 请缩小筛选范围」
+  ctx.set('X-Export-Row-Count', String(r.rowCount))
+  ctx.set('X-Export-Truncated', r.truncated ? '1' : '0')
+  ctx.set('Content-Length', Buffer.byteLength(r.body).toString())
+  ctx.body = r.body
 }
 
 /**
@@ -72,7 +70,7 @@ router.post(
       limit: body.limit,
       filename: body.filename,
     })
-    setDownloadHeaders(ctx, r.filename, r.contentType, r.body)
+    setDownloadHeaders(ctx, r)
   }),
 )
 
@@ -87,7 +85,7 @@ router.post(
       limit: body.limit,
       filename: body.filename,
     })
-    setDownloadHeaders(ctx, r.filename, r.contentType, r.body)
+    setDownloadHeaders(ctx, r)
   }),
 )
 
@@ -102,7 +100,7 @@ router.post(
       limit: body.limit,
       filename: body.filename,
     })
-    setDownloadHeaders(ctx, r.filename, r.contentType, r.body)
+    setDownloadHeaders(ctx, r)
   }),
 )
 
@@ -117,7 +115,7 @@ router.post(
       limit: body.limit,
       filename: body.filename,
     })
-    setDownloadHeaders(ctx, r.filename, r.contentType, r.body)
+    setDownloadHeaders(ctx, r)
   }),
 )
 
@@ -132,7 +130,7 @@ router.post(
       limit: body.limit,
       filename: body.filename,
     })
-    setDownloadHeaders(ctx, r.filename, r.contentType, r.body)
+    setDownloadHeaders(ctx, r)
   }),
 )
 
@@ -147,7 +145,7 @@ router.post(
       limit: body.limit,
       filename: body.filename,
     })
-    setDownloadHeaders(ctx, r.filename, r.contentType, r.body)
+    setDownloadHeaders(ctx, r)
   }),
 )
 

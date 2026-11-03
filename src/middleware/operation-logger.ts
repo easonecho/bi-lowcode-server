@@ -19,9 +19,8 @@
 
 import { Context, Next } from 'koa'
 import { getClientIp } from '../utils/ip'
-import { prisma } from '../config/prisma'
 import { getRequestContext } from '../utils/request-context'
-import logger from '../utils/logger'
+import { enqueueOperationLog } from '../modules/operation-log/operation-log.writer'
 
 /** 需要记录日志的 GET 路径正则 (敏感查询) */
 const SENSITIVE_GET_PATTERNS: RegExp[] = [
@@ -177,30 +176,21 @@ export async function operationLogger(ctx: Context, next: Next): Promise<void> {
     // 错误信息 (限 2000 字符)
     const errorMsg = caughtError?.message || (ctx.status >= 400 ? `HTTP ${ctx.status}` : undefined)
 
-    // 用 setImmediate 异步落库, 不阻塞响应
-    setImmediate(() => {
-      prisma.operationLog
-        .create({
-          data: {
-            userId: user?.userId ?? null,
-            username: user?.username ?? null,
-            module: inferModule(p),
-            action: inferAction(method, p),
-            method,
-            path: truncate(p, 500) || p,
-            params: params ?? undefined,
-            ip: truncate(getClientIp(ctx), 50),
-            userAgent: truncate(ctx.headers['user-agent'], 500),
-            status: ctx.status,
-            duration,
-            errorMsg: truncate(errorMsg, 2000),
-            tenantId,
-          },
-        })
-        .catch((err) => {
-          // 落库失败不影响主流程, 仅打 warn
-          logger.warn({ err: err.message, path: p, method }, '操作日志落库失败')
-        })
+    // 🔑 批量落库: 入内存缓冲, 由 writer 定时/满批 createMany, 不再每个请求一次 INSERT
+    enqueueOperationLog({
+      userId: user?.userId ?? null,
+      username: user?.username ?? null,
+      module: inferModule(p),
+      action: inferAction(method, p),
+      method,
+      path: truncate(p, 500) || p,
+      params: params ?? undefined,
+      ip: truncate(getClientIp(ctx), 50),
+      userAgent: truncate(ctx.headers['user-agent'], 500),
+      status: ctx.status,
+      duration,
+      errorMsg: truncate(errorMsg, 2000),
+      tenantId,
     })
   }
 }

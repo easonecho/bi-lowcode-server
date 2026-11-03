@@ -1959,6 +1959,25 @@
         ]
       }
     },
+    "/api/datasets/{id}/rows": {
+      "post": {
+        "description": "由路由扫描自动收录；请求体 / 响应结构尚未补充文档，接入时可参考 DTO 定义。",
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "POST /api/datasets/{id}/rows",
+        "tags": [
+          "数据集管理"
+        ]
+      }
+    },
     "/api/datasources": {
       "get": {
         "parameters": [
@@ -3336,6 +3355,25 @@
           }
         ],
         "summary": "POST /api/public/dashboards/{token}/datasets/{datasetId}/query",
+        "tags": [
+          "分享"
+        ]
+      }
+    },
+    "/api/public/dashboards/{token}/datasets/{datasetId}/rows": {
+      "post": {
+        "description": "由路由扫描自动收录；请求体 / 响应结构尚未补充文档，接入时可参考 DTO 定义。",
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "POST /api/public/dashboards/{token}/datasets/{datasetId}/rows",
         "tags": [
           "分享"
         ]

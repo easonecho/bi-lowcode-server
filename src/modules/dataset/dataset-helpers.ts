@@ -88,7 +88,15 @@ export function applyFieldConfig(
   }
 
   const visibleFields = fieldDefs.filter((f) => f.visible !== false)
+  const plainFields = visibleFields.filter((f) => !f.computed)
   const computedFields = fieldDefs.filter((f) => f.computed && f.expression)
+  // 🔑 预构建字段索引: 原来的逐行 `fieldDefs.find(...)` 在 5000 行 × 50 列时是 O(n·m)，
+  //   大结果集会显著放大 CPU；这里一次建表，把每行原本的线性查找降为 O(1)。
+  const configuredKeys = new Set<string>()
+  for (const f of fieldDefs) {
+    configuredKeys.add(f.name)
+    if (f.alias) configuredKeys.add(f.alias)
+  }
 
   // 🔑 编译一次 (编译失败 = 配置错误, fail-fast 抛出带字段名的中文错误)
   const evaluators = computedFields.map((f) => {
@@ -106,8 +114,7 @@ export function applyFieldConfig(
     const newRow: any = {}
 
     // 处理普通字段 (别名映射 + 类型转换)
-    for (const f of visibleFields) {
-      if (f.computed) continue
+    for (const f of plainFields) {
       const rawVal = row[f.name]
       const targetKey = f.alias || f.name
       newRow[targetKey] = convertType(rawVal, f.type)
@@ -120,15 +127,9 @@ export function applyFieldConfig(
     }
 
     // 保留未配置的字段 (不在 fieldDefs 中的原始字段)
-    if (rows.length > 0) {
-      const originalKeys = Object.keys(row)
-      for (const key of originalKeys) {
-        if (
-          !Object.prototype.hasOwnProperty.call(newRow, key) &&
-          !fieldDefs.find((f) => f.name === key || f.alias === key)
-        ) {
-          newRow[key] = row[key]
-        }
+    for (const key of Object.keys(row)) {
+      if (!Object.prototype.hasOwnProperty.call(newRow, key) && !configuredKeys.has(key)) {
+        newRow[key] = row[key]
       }
     }
 
@@ -136,8 +137,7 @@ export function applyFieldConfig(
   })
 
   // 构建列名 (别名优先)
-  const columns = visibleFields
-    .filter((f) => !f.computed)
+  const columns = plainFields
     .map((f) => f.alias || f.name)
     .concat(computedFields.map((f) => f.alias || f.name))
 
@@ -145,7 +145,7 @@ export function applyFieldConfig(
   if (rows.length > 0) {
     const originalKeys = Object.keys(rows[0])
     for (const key of originalKeys) {
-      if (!columns.includes(key) && !fieldDefs.find((f) => f.name === key || f.alias === key)) {
+      if (!columns.includes(key) && !configuredKeys.has(key)) {
         columns.push(key)
       }
     }
@@ -239,6 +239,31 @@ export function applyLimitToSql(sql: string, limit: number): string {
     return `SELECT * FROM (${body}) AS bi_limit_src LIMIT ${safeLimit}`
   }
   return `${body} LIMIT ${safeLimit}`
+}
+
+/**
+ * 服务端分页 SQL 构造。
+ * - 需要按指定列排序时统一包一层子查询，避免原 SQL 自带 LIMIT / ORDER BY 冲突
+ * - 原 SQL 自带顶层 LIMIT 时也包一层，否则 `LIMIT 10 OFFSET 100` 语法错误
+ * - 未指定排序且原 SQL 无 LIMIT 时直接追加，保留原 SQL 的 ORDER BY 语义
+ * - limit/offset 均为已校验整数，直接拼接字面量，不引入额外占位符
+ */
+export function buildPageSql(
+  sql: string,
+  limit: number,
+  offset: number,
+  orderBy?: string,
+): string {
+  const body = sql.trim().replace(/;+\s*$/, '')
+  const safeLimit = Math.max(1, Math.floor(limit))
+  const safeOffset = Math.max(0, Math.floor(offset))
+  if (orderBy) {
+    return `SELECT * FROM (${body}) AS bi_page_src ORDER BY ${orderBy} LIMIT ${safeLimit} OFFSET ${safeOffset}`
+  }
+  if (sqlHasTrailingLimit(body)) {
+    return `SELECT * FROM (${body}) AS bi_page_src LIMIT ${safeLimit} OFFSET ${safeOffset}`
+  }
+  return `${body} LIMIT ${safeLimit} OFFSET ${safeOffset}`
 }
 
 export function configErrorMsg(err: any): string | undefined {

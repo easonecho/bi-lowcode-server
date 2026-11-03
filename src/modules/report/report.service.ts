@@ -20,7 +20,7 @@ import { matchCron, isSameMinute } from '../../utils/cron'
 import { formatReportTitle, truncateRows } from '../../utils/report-format'
 import { datasetService } from '../dataset/dataset.service'
 import logger from '../../utils/logger'
-import { assertSafeDbHost } from '../../utils/network-guard'
+import { sendSignedWebhook } from '../../utils/webhook'
 import { recordSchedulerFailure } from '../../utils/metrics'
 import type {
   CreateSubscriptionInput,
@@ -271,36 +271,6 @@ async function buildSnapshot(dashboardId: number): Promise<ReportSnapshot> {
   }
 }
 
-/** Webhook 推送摘要: 内置 fetch, 5s 超时, 失败仅记录日志返回 false */
-async function sendWebhook(url: string, payload: Record<string, unknown>): Promise<boolean> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 5000)
-  try {
-    // SSRF 防护：仅允许 http/https，且拒绝内网/回环/保留地址；禁止跟随重定向
-    const parsed = new URL(url)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error('webhook 仅支持 http/https')
-    }
-    await assertSafeDbHost(parsed.hostname)
-
-    const fetchFn = (globalThis as unknown as { fetch?: typeof fetch }).fetch
-    if (typeof fetchFn !== 'function') return false
-    const res = await fetchFn(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-      redirect: 'error',
-    })
-    return res.ok
-  } catch (e) {
-    logger.warn({ url, err: e }, '报表 Webhook 推送失败')
-    return false
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
 /** 执行一次报表生成并落库 */
 async function executeReport(subscription: any, now: Date) {
   const context = await buildSubscriptionContext(subscription)
@@ -332,7 +302,7 @@ async function executeReport(subscription: any, now: Date) {
 
   // Webhook 推送 (仅成功且渠道为 webhook)
   if (snapshot && subscription.channel === 'webhook' && subscription.webhookUrl) {
-    const ok = await sendWebhook(subscription.webhookUrl, {
+    const ok = await sendSignedWebhook(subscription.webhookUrl, {
       subscriptionId: subscription.id,
       title: formatReportTitle(dashboardName, now),
       dashboard: snapshot.dashboard,

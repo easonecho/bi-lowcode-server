@@ -20,7 +20,7 @@ import { compareValue } from '../../utils/alert-metrics'
 import { type AggregateFn } from '../../utils/aggregate'
 import { datasetService } from '../dataset/dataset.service'
 import logger from '../../utils/logger'
-import { assertSafeDbHost } from '../../utils/network-guard'
+import { sendSignedWebhook } from '../../utils/webhook'
 import { recordSchedulerFailure } from '../../utils/metrics'
 import type { CreateAlertRuleInput, UpdateAlertRuleInput, ListAlertEventsQuery } from './alert.dto'
 
@@ -246,7 +246,7 @@ async function executeRuleEvaluation(rule: any, now: Date) {
     })
     eventId = event.id
     if (rule.webhookUrl) {
-      await sendWebhook(rule.webhookUrl, {
+      await sendSignedWebhook(rule.webhookUrl, {
         ruleId: rule.id,
         ruleName: rule.name,
         datasetId: rule.datasetId,
@@ -300,29 +300,4 @@ export async function evaluateDueAlertRules(now: Date = new Date()): Promise<voi
   }
 }
 
-/** Webhook 回调: 使用 Node 内置 fetch, 5s 超时, 失败不阻断评估 */
-async function sendWebhook(url: string, payload: Record<string, unknown>): Promise<void> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 5000)
-  try {
-    // 🔑 SSRF 防护: 只允许 http/https，且目标不能是内网/保留地址
-    const parsed = new URL(url)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error('webhook 仅支持 http/https')
-    }
-    await assertSafeDbHost(parsed.hostname)
-
-    const fetchFn = (globalThis as unknown as { fetch?: typeof fetch }).fetch
-    if (typeof fetchFn !== 'function') return
-    await fetchFn(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    })
-  } catch (e) {
-    logger.warn({ url, err: e }, '告警 webhook 发送失败')
-  } finally {
-    clearTimeout(timer)
-  }
-}
+/** Webhook 回调已统一收敛到 utils/webhook (重试 + HMAC 签名 + SSRF) */

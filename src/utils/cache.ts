@@ -185,10 +185,18 @@ export async function getDatasetCache(cacheKey: string): Promise<DatasetQueryRes
 /**
  * 写入数据集缓存: L1 同步写入, L2 异步写入 (失败不影响主流程)
  */
-export function setDatasetCache(cacheKey: string, value: DatasetQueryResult, ttlMs: number): void {
+export function setDatasetCache(
+  cacheKey: string,
+  value: DatasetQueryResult,
+  ttlMs: number,
+  opts: { localOnly?: boolean } = {},
+): void {
   // 序列化一次，既用于 Redis 写入，也用于 L1 字节计量
   const serialized = JSON.stringify(value)
   datasetQueryCache.set(cacheKey, value, ttlMs, Buffer.byteLength(serialized))
+
+  // 服务端分页的基表可能非常大，默认只留在本机 L1，避免占用 Redis 带宽与内存
+  if (opts.localOnly) return
 
   const redis = getRedis()
   if (!redis) return

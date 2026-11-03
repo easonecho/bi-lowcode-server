@@ -138,6 +138,22 @@ export const rowConditionSchema = z.object({
   value: z.unknown().optional(),
 })
 
+/** 服务端分页取行 (表格组件使用) */
+export const pageDatasetSchema = idParamSchema.extend({
+  body: z
+    .object({
+      offset: z.coerce.number().int().min(0).optional(),
+      limit: z.coerce.number().int().min(1).max(1000).optional(),
+      params: z.record(z.string(), z.any()).optional(),
+      sortBy: z.string().max(100).optional(),
+      sortOrder: z.enum(['asc', 'desc']).optional(),
+      /** 联动/全局筛选条件 (字段使用展示名) */
+      filters: z.array(rowConditionSchema).max(20).optional(),
+      withTotal: z.coerce.boolean().optional(),
+    })
+    .optional(),
+})
+
 const rowPermissionBodySchema = z
   .object({
     name: z.string().min(1, '规则名称不能为空').max(100),

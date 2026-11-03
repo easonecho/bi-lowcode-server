@@ -7,6 +7,7 @@ import {
   applyFieldConfig,
   applyLimitToSql,
   applyParamsToSql,
+  buildPageSql,
   configErrorMsg,
   convertType,
   normalizeFieldDefs,
@@ -249,5 +250,29 @@ describe('validateCalcExpression', () => {
     const result = validateCalcExpression('1 +')
     expect(result.valid).toBe(false)
     expect(typeof result.error).toBe('string')
+  })
+})
+
+describe('buildPageSql', () => {
+  it('无排序且原 SQL 无 LIMIT 时直接追加 OFFSET, 保留原 ORDER BY', () => {
+    const sql = buildPageSql('SELECT * FROM t ORDER BY created_at DESC', 20, 40)
+    expect(sql).toBe('SELECT * FROM t ORDER BY created_at DESC LIMIT 20 OFFSET 40')
+  })
+
+  it('指定排序时包一层子查询, 避免与原 ORDER BY 冲突', () => {
+    const sql = buildPageSql('SELECT * FROM t ORDER BY created_at DESC', 20, 40, '`amount` DESC')
+    expect(sql).toBe(
+      'SELECT * FROM (SELECT * FROM t ORDER BY created_at DESC) AS bi_page_src ORDER BY `amount` DESC LIMIT 20 OFFSET 40',
+    )
+  })
+
+  it('原 SQL 自带 LIMIT 时包一层子查询, 保证 OFFSET 合法', () => {
+    const sql = buildPageSql('SELECT * FROM t LIMIT 100', 20, 40)
+    expect(sql).toBe('SELECT * FROM (SELECT * FROM t LIMIT 100) AS bi_page_src LIMIT 20 OFFSET 40')
+  })
+
+  it('对 limit/offset 做下界保护并清理结尾分号', () => {
+    const sql = buildPageSql('SELECT * FROM t;', 0, -5)
+    expect(sql).toBe('SELECT * FROM t LIMIT 1 OFFSET 0')
   })
 })

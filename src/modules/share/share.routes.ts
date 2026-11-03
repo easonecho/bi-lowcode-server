@@ -15,6 +15,7 @@ import { ErrorCode } from '../../constants/error-code'
 import {
   createShareSchema,
   publicDatasetExecuteSchema,
+  publicDatasetPageSchema,
   publicDatasetQuerySchema,
   publicShareSchema,
   verifyShareSchema,
@@ -132,6 +133,47 @@ router.post(
           ctx.params.token as string,
           Number(ctx.params.datasetId),
           { password: body?.password, limit: body?.limit },
+        ),
+      )
+    } catch (e) {
+      logPasswordFailure(ctx, e)
+      throw e
+    }
+  },
+)
+
+/** 公开数据集服务端分页 (分享页/嵌入页表格使用, 匿名) */
+router.post(
+  '/api/public/dashboards/:token/datasets/:datasetId/rows',
+  publicNoStore,
+  shareRateLimit,
+  validate(publicDatasetPageSchema),
+  async (ctx) => {
+    const body = ctx.request.body as {
+      password?: string
+      offset?: number
+      limit?: number
+      params?: Record<string, any>
+      sortBy?: string
+      sortOrder?: 'asc' | 'desc'
+      filters?: any[]
+      withTotal?: boolean
+    }
+    try {
+      ctx.body = ResponseUtil.success(
+        await shareService.pagePublicDataset(
+          ctx.params.token as string,
+          Number(ctx.params.datasetId),
+          {
+            password: body?.password,
+            offset: body?.offset,
+            limit: body?.limit,
+            params: body?.params,
+            sortBy: body?.sortBy,
+            sortOrder: body?.sortOrder,
+            filters: body?.filters,
+            withTotal: body?.withTotal,
+          },
         ),
       )
     } catch (e) {
