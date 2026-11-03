@@ -18,6 +18,14 @@ import { getRedis } from './redis'
 /** 黑名单条目: key = token (或 jti), value = 过期时间戳 (毫秒) */
 const blacklist = new Map<string, number>()
 
+/**
+ * 本地"未拉黑"负缓存: key = token, value = 可信截止时间
+ * 认证链路每请求都会 isTokenBlacklisted, 命中的负缓存可显著减少 Redis EXISTS 次数。
+ * TTL 取较小值, 保证其他实例拉黑后本实例最迟 5s 内生效。
+ */
+const notBlacklisted = new Map<string, number>()
+const NEGATIVE_CACHE_TTL_MS = 5_000
+
 /** 后台清理周期 (毫秒) */
 const CLEANUP_INTERVAL_MS = 30 * 1000
 
@@ -48,10 +56,19 @@ export async function isTokenBlacklisted(token: string): Promise<boolean> {
     blacklist.delete(token)
   }
 
+  // 负缓存命中: 最近 5s 内确认过不在黑名单, 直接放行
+  const negativeUntil = notBlacklisted.get(token)
+  if (negativeUntil !== undefined && negativeUntil > Date.now()) return false
+  if (negativeUntil !== undefined) notBlacklisted.delete(token)
+
   const redis = getRedis()
   if (!redis) return false
   try {
-    return (await redis.exists(redisKey(token))) === 1
+    const exists = (await redis.exists(redisKey(token))) === 1
+    if (!exists) {
+      notBlacklisted.set(token, Date.now() + NEGATIVE_CACHE_TTL_MS)
+    }
+    return exists
   } catch (err) {
     warnRedisOnce(err, 'exists')
     return false
@@ -71,6 +88,7 @@ export function blacklistToken(token: string, expireAtMs?: number): void {
   if (expire <= now) return // 已过期, JWT 校验本身会拒绝
 
   blacklist.set(token, expire)
+  notBlacklisted.delete(token)
 
   const redis = getRedis()
   if (!redis) return
@@ -99,6 +117,10 @@ export function purgeExpired(): number {
       blacklist.delete(key)
       removed++
     }
+  })
+  // 同步清理过期的负缓存
+  notBlacklisted.forEach((until, key) => {
+    if (until <= now) notBlacklisted.delete(key)
   })
   if (removed > 0) {
     logger.trace({ removed, remaining: blacklist.size }, 'token blacklist gc')

@@ -134,4 +134,48 @@ describe.skipIf(!dbAvailable)('后端集成测试', () => {
     const invalid = await api().get('/api/datasets/abc').set(auth(token))
     expect(invalid.status).toBe(400)
   })
+
+  it('数据集: 批量取数 (batch-query) 逐项返回且单项失败不阻断', async () => {
+    const login = await api()
+      .post('/api/auth/login')
+      .send({ username: 'admin', password: 'admin123' })
+    expect(login.status).toBe(200)
+    const token: string = login.body.data.accessToken
+
+    const batch = await api()
+      .post('/api/datasets/batch-query')
+      .set(auth(token))
+      .send({
+        items: [
+          { key: 'missing', kind: 'execute', datasetId: 999999 },
+          {
+            key: 'bad-query',
+            kind: 'query',
+            datasetId: 999999,
+            query: { metrics: [{ field: 'x', aggregate: 'sum' }] },
+          },
+        ],
+      })
+
+    expect(batch.status).toBe(200)
+    expect(Array.isArray(batch.body.data)).toBe(true)
+    expect(batch.body.data).toHaveLength(2)
+    expect(batch.body.data[0].key).toBe('missing')
+    expect(batch.body.data[0].ok).toBe(false)
+    // 单项失败只影响该项, 另一项仍返回自己的错误结果
+    expect(batch.body.data[1].key).toBe('bad-query')
+    expect(batch.body.data[1].ok).toBe(false)
+
+    // 超过 20 项被 DTO 拦截
+    const tooMany = await api()
+      .post('/api/datasets/batch-query')
+      .set(auth(token))
+      .send({
+        items: Array.from({ length: 21 }, (_, i) => ({
+          kind: 'execute',
+          datasetId: i + 1,
+        })),
+      })
+    expect(tooMany.status).toBe(400)
+  })
 })

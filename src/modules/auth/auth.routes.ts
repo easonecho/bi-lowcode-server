@@ -43,7 +43,7 @@ const router = new Router({ prefix: '/api/auth' })
  */
 router.post('/login', loginRateLimit, validate(loginSchema), async (ctx) => {
   const input = ctx.request.body as LoginInput
-  const result = await authService.login(input).catch((err: any) => {
+  const result = await authService.login(input, getClientIp(ctx)).catch((err: any) => {
     const code = err?.code ?? 'unknown'
     recordLoginFailure(code)
     logger.warn(

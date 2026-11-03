@@ -12,7 +12,7 @@
 
 import { Context, Next } from 'koa'
 import { runWithContext } from '../utils/request-context'
-import { prisma } from '../config/prisma'
+import { getRoleInfo } from '../utils/role-cache'
 import type { JwtPayload } from '../utils/jwt'
 
 /**
@@ -34,13 +34,10 @@ export async function tenantContext(ctx: Context, next: Next): Promise<void> {
     return
   }
 
-  // 一次性加载角色的数据范围类型 (dsType), 避免每次 service 查询都查 role
-  const role = await prisma.role.findUnique({
-    where: { id: user.roleId },
-    select: { dsType: true, deleted: true },
-  })
+  // 一次性加载角色信息 (dsType/deleted/permissions), 60s 缓存, 避免每请求查 role
+  const role = await getRoleInfo(user.roleId)
   // 角色被删除或不存在: fail-closed, 拒绝访问
-  if (!role || role.deleted) {
+  if (role.deleted) {
     ctx.status = 403
     ctx.body = { code: 403, message: '账号所属角色已被禁用，请联系管理员', data: undefined }
     return

@@ -14,11 +14,12 @@ const globalForPrisma = global as unknown as {
 };
 
 // 创建 Prisma 客户端实例
-// - log: 在开发模式下输出 SQL 查询日志
+// - 开发模式输出 SQL 查询日志; 生产模式仅输出 warn/error, 避免 SQL 与参数泄露到日志
+const isProduction = process.env.NODE_ENV === 'production'
 export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
-    log: ['query', 'info', 'warn', 'error'],
+    log: isProduction ? ['warn', 'error'] : ['query', 'info', 'warn', 'error'],
   });
 
 // 在开发模式下将 prisma 挂载到全局对象，防止热重载时创建多个连接

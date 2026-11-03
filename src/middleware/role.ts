@@ -13,7 +13,7 @@
 
 import { Context, Next } from 'koa'
 import { BizException } from '../utils/biz-error'
-import { prisma } from '../config/prisma'
+import { getRolePermissions } from '../utils/role-cache'
 
 /** 角色ID: 1=管理员, 2=普通用户 */
 export const RoleId = {
@@ -63,13 +63,9 @@ export function requirePermission(permission: string) {
       return
     }
 
-    // 查询角色权限
-    const role = await prisma.role.findUnique({
-      where: { id: user.roleId },
-      select: { permissions: true },
-    })
+    // 查询角色权限 (60s 进程内缓存, 权限变更时主动失效)
+    const permissions = await getRolePermissions(user.roleId)
 
-    const permissions = normalizePermissions(role?.permissions)
     if (!permissions.includes('*') && !permissions.includes(permission)) {
       throw BizException.forbidden(`缺少权限: ${permission}`)
     }
@@ -102,21 +98,4 @@ export function requireOwner(getResourceOwnerId: (ctx: Context) => Promise<numbe
 
     await next()
   }
-}
-
-/**
- * 规范化权限字段 (兼容数组或 JSON 字符串)
- */
-function normalizePermissions(perms: any): string[] {
-  if (!perms) return []
-  if (Array.isArray(perms)) return perms
-  if (typeof perms === 'string') {
-    try {
-      const parsed = JSON.parse(perms)
-      return Array.isArray(parsed) ? parsed : [perms]
-    } catch {
-      return [perms]
-    }
-  }
-  return []
 }

@@ -17,7 +17,7 @@ interface CacheEntry<V> {
   bytes: number
 }
 
-class LruTtlCache<K, V> {
+export class LruTtlCache<K, V> {
   private map = new Map<K, CacheEntry<V>>()
   private totalBytes = 0
   private readonly maxSize: number

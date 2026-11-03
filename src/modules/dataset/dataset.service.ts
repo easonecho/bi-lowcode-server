@@ -16,6 +16,7 @@
 import { list, getById, create, update, remove } from './dataset-crud.service'
 import { previewSql, execute, query } from './dataset-query.service'
 import { fetchPage } from './dataset-page.service'
+import { batchQuery } from './dataset-batch.service'
 import { uploadFile, replaceFileData } from './dataset-file.service'
 import {
   getExtractInfo,
@@ -35,6 +36,7 @@ export {
   execute,
   query,
   fetchPage,
+  batchQuery,
   uploadFile,
   replaceFileData,
   getExtractInfo,
@@ -56,6 +58,7 @@ export const datasetService = {
   execute,
   query,
   fetchPage,
+  batchQuery,
   uploadFile,
   replaceFileData,
   getExtractInfo,

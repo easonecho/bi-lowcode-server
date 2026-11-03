@@ -70,6 +70,47 @@ export const config = {
   })(),
   // refresh Cookie 有效期 (默认 7 天, 与 refresh token 默认有效期一致)
   refreshCookieMaxAgeMs: parseInt(optional('REFRESH_COOKIE_MAX_AGE_MS', '604800000'), 10),
+
+  // 注册开关: 生产环境默认关闭, 避免公开注册绕过管理员审批
+  allowRegistration:
+    optional(
+      'ALLOW_REGISTRATION',
+      optional('NODE_ENV', 'development') === 'production' ? 'false' : 'true',
+    )
+      .trim()
+      .toLowerCase() === 'true',
+
+  // 登录失败锁定 (按 用户名+客户端IP 计数, 防止恶意锁死他人账号)
+  loginMaxFailures: Math.max(1, parseInt(optional('LOGIN_MAX_FAILURES', '5'), 10) || 5),
+  loginFailureWindowMs: Math.max(
+    1_000,
+    parseInt(optional('LOGIN_FAILURE_WINDOW_MS', String(15 * 60 * 1000)), 10) || 15 * 60 * 1000,
+  ),
+  loginLockMs: Math.max(
+    1_000,
+    parseInt(optional('LOGIN_LOCK_MS', String(15 * 60 * 1000)), 10) || 15 * 60 * 1000,
+  ),
+
+  // tokenVersion 缓存 TTL: 越小踢人生效越快, 数据库压力越大
+  authVersionTtlMs: Math.max(
+    1_000,
+    parseInt(optional('AUTH_VERSION_TTL_MS', '30000'), 10) || 30_000,
+  ),
+
+  // 角色权限缓存 TTL (权限变更后主动失效, 此值只作兜底)
+  rolePermissionTtlMs: Math.max(
+    1_000,
+    parseInt(optional('ROLE_PERMISSION_TTL_MS', '60000'), 10) || 60_000,
+  ),
+
+  // 元数据缓存 TTL (数据集/数据源结构、行/列权限规则等; 变更时主动失效)
+  metadataCacheTtlMs: Math.max(
+    1_000,
+    parseInt(optional('METADATA_CACHE_TTL_MS', '60000'), 10) || 60_000,
+  ),
+
+  // 外部数据源 Adapter/连接池缓存上限 (超出按 LRU 释放)
+  dbPoolMaxPools: Math.max(1, parseInt(optional('DB_POOL_MAX_POOLS', '20'), 10) || 20),
 }
 
 export type Config = typeof config

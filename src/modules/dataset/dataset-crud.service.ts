@@ -16,6 +16,7 @@ import { CreateDatasetInput, UpdateDatasetInput } from './dataset.dto'
 import { getTenantId, ensureTenantScope } from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
 import { invalidateDatasetCache } from '../../utils/cache'
+import { buildMetaKey, cachedMetadata, invalidateDatasetMetadata } from '../../utils/metadata-cache'
 import { validateComputedExpressions } from './dataset-helpers'
 
 function stripVO(ds: any) {
@@ -57,22 +58,26 @@ export async function list(q: {
 }
 
 export async function getById(id: number) {
-  const ds = await prisma.dataset.findUnique({
-    where: { id },
-    include: {
-      datasource: { select: { id: true, name: true, type: true } },
-      creator: { select: { id: true, username: true, nickname: true } },
-      _count: { select: { charts: true } },
-      // 文件数据集附带上传文件摘要 (不含 rows/columns 大字段)
-      fileData: {
-        select: { fileName: true, fileSize: true, rowCount: true, updatedAt: true },
+  const tenantId = getTenantId()
+  // 详情含 _count/extract 摘要, 60s 缓存; 权限判定仍每次执行
+  const ds = await cachedMetadata(buildMetaKey('ds', tenantId, id, 'detail'), () =>
+    prisma.dataset.findUnique({
+      where: { id },
+      include: {
+        datasource: { select: { id: true, name: true, type: true } },
+        creator: { select: { id: true, username: true, nickname: true } },
+        _count: { select: { charts: true } },
+        // 文件数据集附带上传文件摘要 (不含 rows/columns 大字段)
+        fileData: {
+          select: { fileName: true, fileSize: true, rowCount: true, updatedAt: true },
+        },
+        // 抽取模式快照摘要 (不含 rows 大字段)
+        extract: {
+          select: { rowCount: true, lastExtractAt: true },
+        },
       },
-      // 抽取模式快照摘要 (不含 rows 大字段)
-      extract: {
-        select: { rowCount: true, lastExtractAt: true },
-      },
-    },
-  })
+    }),
+  )
   if (!ds) throw BizException.notFound(ErrorCode.DATASET_NOT_FOUND)
   if (ds.deleted) throw BizException.notFound(ErrorCode.DATASET_NOT_FOUND)
   ensureTenantScope(ds)
@@ -128,6 +133,8 @@ export async function update(id: number, input: UpdateDatasetInput) {
     const n = invalidateDatasetCache(tenantId, id)
     logger.debug({ datasetId: id, clearedEntries: n }, '数据集更新, 清理缓存')
   }
+  // 详情/执行元数据一并失效 (name/description/fields 等任意字段都可能变化)
+  invalidateDatasetMetadata(tenantId, id)
 
   logger.info({ id }, '更新数据集')
   return stripVO(updated)
@@ -150,6 +157,7 @@ export async function remove(id: number) {
   })
 
   const n = invalidateDatasetCache(tenantId, id)
+  invalidateDatasetMetadata(tenantId, id)
   logger.debug({ datasetId: id, clearedEntries: n }, '数据集删除, 清理缓存')
   logger.info({ id }, '删除数据集')
 }

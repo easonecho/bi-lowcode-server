@@ -10,6 +10,7 @@
 import { Context, Next } from 'koa'
 import { verifyToken } from '../utils/jwt'
 import { isTokenBlacklisted } from '../utils/token-blacklist'
+import { getAuthVersion } from '../utils/auth-version'
 
 // 不需要认证的路由路径
 const publicPaths = [
@@ -69,6 +70,16 @@ export async function authMiddleware(ctx: Context, next: Next): Promise<void> {
     ctx.body = { code: 401, message: 'Token 已被作废，请重新登录', data: undefined }
     return
   }
+
+  // 令牌版本校验: 用户被禁用/删除/改密/改角色后, 旧 token 立即失效
+  // (旧 token 无 tokenVersion 字段时按 0 处理, 兼容灰度升级)
+  const currentVersion = await getAuthVersion(payload.userId)
+  if ((payload.tokenVersion ?? 0) !== currentVersion) {
+    ctx.status = 401
+    ctx.body = { code: 401, message: '登录状态已失效，请重新登录', data: undefined }
+    return
+  }
+
   // 将用户信息挂载到 ctx.state
   ctx.state.user = payload
   await next()

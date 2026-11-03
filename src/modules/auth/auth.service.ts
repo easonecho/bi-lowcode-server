@@ -9,6 +9,7 @@
  */
 
 import bcrypt from 'bcryptjs'
+import { config } from '../../config'
 import { prisma } from '../../config/prisma'
 import {
   generateTokenPair,
@@ -17,9 +18,22 @@ import {
   decodeTokenExpireAt,
 } from '../../utils/jwt'
 import { blacklistToken, isTokenBlacklisted } from '../../utils/token-blacklist'
+import {
+  assertLoginAllowed,
+  recordLoginFailure,
+  resetLoginFailures,
+} from '../../utils/login-guard'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
 import { LoginInput, RegisterInput } from './auth.dto'
+
+/** 用于用户不存在时做等时 bcrypt 比较, 避免通过响应耗时枚举账号 */
+const DUMMY_PASSWORD_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy'
+
+/** 登录失败计数标识: 用户名 + 客户端 IP, 避免仅按用户名锁定导致他人账号被恶意锁死 */
+function loginIdentifier(username: string, clientIp?: string): string {
+  return `${username.trim().toLowerCase()}|${clientIp || 'unknown'}`
+}
 
 /** 登录/注册返回的用户信息 (不含密码) */
 interface AuthUserResult {
@@ -80,8 +94,12 @@ async function collectRoleIds(userId: number, primaryRoleId: number): Promise<nu
  * 流程: 查用户 → 校验密码 → 检查状态 → 生成 JWT → 返回 { token, user }
  * (路由树与权限码不在此返回, 由 /api/menus/me/tree 与 /api/menus/me/perms 独立提供)
  */
-export async function login(data: LoginInput): Promise<LoginResult> {
+export async function login(data: LoginInput, clientIp?: string): Promise<LoginResult> {
   const { username, password } = data
+  const identifier = loginIdentifier(username, clientIp)
+
+  // 0. 登录失败锁定检查 (超过阈值直接拒绝, 不再查库/比对密码)
+  await assertLoginAllowed(identifier)
 
   // 1. 查找用户 (需要取密码用于校验)
   const user = await prisma.user.findUnique({
@@ -89,37 +107,41 @@ export async function login(data: LoginInput): Promise<LoginResult> {
     include: { role: true },
   })
 
-  // 用户不存在: 不暴露具体原因, 统一返回"用户名或密码错误"
+  // 用户不存在: 做等时比较后统一返回"用户名或密码错误", 不暴露具体原因
   if (!user) {
+    await bcrypt.compare(password, DUMMY_PASSWORD_HASH).catch(() => false)
+    await recordLoginFailure(identifier)
     throw new BizException(ErrorCode.USER_PASSWORD_ERROR)
   }
 
-  // 软删除用户视为不存在
-  if (user.deleted) {
+  // 软删除/禁用用户同样统一返回密码错误, 避免账号枚举
+  if (user.deleted || user.status === 0) {
+    await bcrypt.compare(password, DUMMY_PASSWORD_HASH).catch(() => false)
+    await recordLoginFailure(identifier)
     throw new BizException(ErrorCode.USER_PASSWORD_ERROR)
   }
 
-  // 2. 检查用户状态
-  if (user.status === 0) {
-    throw new BizException(ErrorCode.USER_DISABLED)
-  }
-
-  // 3. 校验密码 (bcrypt)
+  // 2. 校验密码 (bcrypt)
   const isPasswordValid = await bcrypt.compare(password, user.password)
   if (!isPasswordValid) {
+    await recordLoginFailure(identifier)
     throw new BizException(ErrorCode.USER_PASSWORD_ERROR)
   }
 
-  // 4. 收集角色并集 (P0: 多角色支持)
+  // 登录成功: 清空失败计数
+  await resetLoginFailures(identifier)
+
+  // 3. 收集角色并集 (P0: 多角色支持)
   const roleIds = await collectRoleIds(user.id, user.roleId)
 
-  // 5. 生成双 Token (access 15min + refresh 7d), 携带 roleIds
+  // 4. 生成双 Token (access 15min + refresh 7d), 携带 roleIds 与 tokenVersion
   const pair = generateTokenPair({
     userId: user.id,
     username: user.username,
     roleId: user.roleId,
     tenantId: user.tenantId,
     roleIds,
+    tokenVersion: user.tokenVersion,
   })
 
   // 6. 返回用户信息 (不包含密码); 路由树与权限码由 /api/menus/me/* 独立获取
@@ -149,6 +171,11 @@ export async function login(data: LoginInput): Promise<LoginResult> {
  */
 export async function register(data: RegisterInput): Promise<RegisterResult> {
   const { username, password, email, phone, nickname } = data
+
+  // 0. 注册开关: 生产环境默认关闭, 避免公开注册绕过管理员审批
+  if (!config.allowRegistration) {
+    throw BizException.forbidden('注册功能未开放，请联系管理员')
+  }
 
   // 1. 检查用户名是否已存在
   const existing = await prisma.user.findUnique({ where: { username } })
@@ -201,6 +228,7 @@ export async function register(data: RegisterInput): Promise<RegisterResult> {
     username: user.username,
     roleId: user.roleId,
     tenantId: (user as any).tenantId || 1,
+    tokenVersion: 0,
   })
 
   // 5. 返回结果 (select 已排除 password)
@@ -282,6 +310,11 @@ export async function refreshToken(refresh: string): Promise<RefreshResult> {
     throw BizException.unauthorized('Token 与账号租户不匹配，请重新登录')
   }
 
+  // 令牌版本校验: 改密/禁用/改角色后 refresh token 同样失效
+  if ((payload.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
+    throw BizException.unauthorized('登录状态已失效，请重新登录')
+  }
+
   // 收集角色并集 (P0: 多角色支持)
   const roleIds = await collectRoleIds(user.id, user.roleId)
 
@@ -291,6 +324,7 @@ export async function refreshToken(refresh: string): Promise<RefreshResult> {
     roleId: user.roleId,
     tenantId: user.tenantId,
     roleIds,
+    tokenVersion: user.tokenVersion,
   })
 
   // Token Rotation: 刷新后立即拉黑旧 refresh token, 防止被泄露后反复使用

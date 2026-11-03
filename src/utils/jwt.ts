@@ -27,6 +27,8 @@ export interface JwtPayload {
   roleId: number
   tenantId: number
   roleIds?: number[] // 多角色并集
+  /** 令牌版本: 与 users.token_version 比对, 用户被禁用/改密/改角色后自增 */
+  tokenVersion?: number
 }
 
 /** JWT refresh token 载荷 (更精简, 不含 role/username 等会变的字段) */
@@ -35,6 +37,8 @@ export interface JwtRefreshPayload {
   tenantId: number
   /** 标记这是 refresh token, 避免被误用为 access */
   type: 'refresh'
+  /** 令牌版本: refresh 时同样校验, 保证踢人后 refresh 也失效 */
+  tokenVersion?: number
 }
 
 /** 双 token 返回结构 */
@@ -96,6 +100,7 @@ export function generateTokenPair(payload: JwtPayload): TokenPair {
       userId: payload.userId,
       tenantId: payload.tenantId,
       type: 'refresh',
+      tokenVersion: payload.tokenVersion ?? 0,
     }),
     accessExpiresIn: expiresInToSeconds(config.jwtExpiresIn),
   }

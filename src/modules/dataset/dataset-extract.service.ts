@@ -17,6 +17,7 @@ import type { ParamDef } from './dataset.dto'
 import { getTenantId, ensureTenantScope } from '../../utils/request-context'
 import { ensureDataScope } from '../../utils/data-scope'
 import { invalidateDatasetCache } from '../../utils/cache'
+import { invalidateDatasetMetadata } from '../../utils/metadata-cache'
 import { getById } from './dataset-crud.service'
 import { applyLimitToSql, applyParamsToSql, configErrorMsg } from './dataset-helpers'
 import { isValidCron } from '../../utils/cron'
@@ -136,6 +137,7 @@ export async function extractDataset(id: number) {
 
   const tenantId = getTenantId()
   invalidateDatasetCache(tenantId, id)
+  invalidateDatasetMetadata(tenantId, id)
   logger.info(
     { datasetId: id, rows: result.rowCount, truncated: result.truncated },
     '数据集抽取完成',
@@ -153,7 +155,9 @@ export async function extractDataset(id: number) {
 export async function removeExtract(id: number) {
   await getById(id)
   await prisma.datasetExtract.deleteMany({ where: { datasetId: id } })
-  invalidateDatasetCache(getTenantId(), id)
+  const tenantId = getTenantId()
+  invalidateDatasetCache(tenantId, id)
+  invalidateDatasetMetadata(tenantId, id)
   logger.info({ datasetId: id }, '已取消数据抽取')
 }
 
@@ -246,6 +250,7 @@ export async function runDueExtracts(now = new Date()) {
         data: { lastAutoRunAt: now },
       })
       invalidateDatasetCache(ds.tenantId, ds.id)
+      invalidateDatasetMetadata(ds.tenantId, ds.id)
       succeeded++
       logger.info(
         { datasetId: ds.id, rows: result.rowCount, truncated: result.truncated },

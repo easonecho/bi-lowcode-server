@@ -16,6 +16,7 @@ import logger from '../../utils/logger'
 import { parseTabularFile } from '../../utils/tabular-file'
 import { getTenantId } from '../../utils/request-context'
 import { invalidateDatasetCache } from '../../utils/cache'
+import { invalidateDatasetMetadata } from '../../utils/metadata-cache'
 import { getById } from './dataset-crud.service'
 
 // 文件数据集限制
@@ -184,6 +185,7 @@ export async function replaceFileData(id: number, file: UploadFile) {
   })
 
   const n = invalidateDatasetCache(tenantId, id)
+  invalidateDatasetMetadata(tenantId, id)
   logger.debug({ datasetId: id, clearedEntries: n }, '文件数据替换, 清理缓存')
   logger.info({ id, fileName: originalname, rows: parsed.rows.length }, '替换文件数据集数据')
   return { rowCount: parsed.rows.length, columns: parsed.columns, fileName: originalname }

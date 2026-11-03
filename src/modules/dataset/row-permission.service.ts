@@ -19,6 +19,7 @@ import { ErrorCode } from '../../constants/error-code'
 import { getTenantId, getRequestContext, ensureTenantScope } from '../../utils/request-context'
 import { ensureDataScope } from '../../utils/data-scope'
 import { invalidateDatasetCache } from '../../utils/cache'
+import { buildMetaKey, cachedMetadata, invalidateDatasetMetadata } from '../../utils/metadata-cache'
 import {
   assertRule,
   isRuleApplicable,
@@ -115,6 +116,7 @@ export async function create(datasetId: number, input: RowPermissionInput) {
     },
   })
   invalidateDatasetCache(ds.tenantId, datasetId)
+  invalidateDatasetMetadata(ds.tenantId, datasetId)
   logger.info({ datasetId, ruleId: rule.id }, '新增行级权限规则')
   return rule
 }
@@ -138,6 +140,7 @@ export async function update(datasetId: number, ruleId: number, input: RowPermis
     },
   })
   invalidateDatasetCache(ds.tenantId, datasetId)
+  invalidateDatasetMetadata(ds.tenantId, datasetId)
   logger.info({ datasetId, ruleId }, '更新行级权限规则')
   return rule
 }
@@ -151,6 +154,7 @@ export async function remove(datasetId: number, ruleId: number) {
     data: { deleted: true, updateBy: getRequestContext()?.username || 'system' },
   })
   invalidateDatasetCache(ds.tenantId, datasetId)
+  invalidateDatasetMetadata(ds.tenantId, datasetId)
   logger.info({ datasetId, ruleId }, '删除行级权限规则')
 }
 
@@ -195,44 +199,50 @@ export async function loadEffectiveRowRules(
   }
   if (!ctx) return { rules: [], vars: emptyVars }
 
-  const candidates = await prisma.rowPermission.findMany({
-    where: { datasetId, tenantId, deleted: false, enabled: true },
-    orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
-  })
-  if (candidates.length === 0) return { rules: [], vars: emptyVars }
+  // 规则集合与用户/角色相关: key 内含 userId + roleIds, 角色变化自然换 key
+  const roleIds = ctx.roleIds && ctx.roleIds.length > 0 ? ctx.roleIds : [ctx.roleId]
+  const cacheKey = buildMetaKey('ds', tenantId, datasetId, 'rls', ctx.userId, roleIds.join('_'))
 
-  let deptId: number | null = null
-  if (candidates.some((r) => r.subjectType === 'dept')) {
-    const user = await prisma.user.findUnique({
-      where: { id: ctx.userId },
-      select: { deptId: true },
+  return cachedMetadata(cacheKey, async () => {
+    const candidates = await prisma.rowPermission.findMany({
+      where: { datasetId, tenantId, deleted: false, enabled: true },
+      orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
     })
-    deptId = user?.deptId ?? null
-  }
+    if (candidates.length === 0) return { rules: [], vars: emptyVars }
 
-  const subjectContext = {
-    userId: ctx.userId,
-    roleIds: ctx.roleIds && ctx.roleIds.length > 0 ? ctx.roleIds : [ctx.roleId],
-    deptId,
-  }
-  const vars: RowVars = {
-    userId: ctx.userId,
-    username: ctx.username,
-    deptId,
-    tenantId,
-  }
-
-  const rules: RowRule[] = []
-  for (const r of candidates) {
-    const rule: RowRule = {
-      subjectType: r.subjectType,
-      subjectId: r.subjectId,
-      conditions: normalizeConditions(r.conditions),
+    let deptId: number | null = null
+    if (candidates.some((r) => r.subjectType === 'dept')) {
+      const user = await prisma.user.findUnique({
+        where: { id: ctx.userId },
+        select: { deptId: true },
+      })
+      deptId = user?.deptId ?? null
     }
-    if (rule.conditions.length === 0) continue
-    if (isRuleApplicable(rule, subjectContext)) rules.push(rule)
-  }
-  return { rules, vars }
+
+    const subjectContext = {
+      userId: ctx.userId,
+      roleIds,
+      deptId,
+    }
+    const vars: RowVars = {
+      userId: ctx.userId,
+      username: ctx.username,
+      deptId,
+      tenantId,
+    }
+
+    const rules: RowRule[] = []
+    for (const r of candidates) {
+      const rule: RowRule = {
+        subjectType: r.subjectType,
+        subjectId: r.subjectId,
+        conditions: normalizeConditions(r.conditions),
+      }
+      if (rule.conditions.length === 0) continue
+      if (isRuleApplicable(rule, subjectContext)) rules.push(rule)
+    }
+    return { rules, vars }
+  })
 }
 
 export const rowPermissionService = {

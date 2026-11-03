@@ -29,6 +29,7 @@ import { paginate, parsePagination } from '../../utils/paginate'
 import { getTenantId, ensureTenantScope } from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
 import { assertSafeDbHost } from '../../utils/network-guard'
+import { buildMetaKey, cachedMetadata, invalidateDatasourceMetadata } from '../../utils/metadata-cache'
 import { CreateDatasourceInput, UpdateDatasourceInput } from './datasource.dto'
 
 /** 响应中携带的数据源信息 (已排除/屏蔽密码) */
@@ -89,6 +90,21 @@ function buildDsConfig(ds: {
 }
 
 /**
+ * 读取数据源记录 (60s 进程内缓存)。
+ * 缓存只省 Prisma 往返, 租户隔离与数据范围每次调用都重新校验。
+ */
+async function loadDatasourceRecord(id: number) {
+  const tenantId = getTenantId()
+  const ds = await cachedMetadata(buildMetaKey('dsrc', tenantId, id, 'row'), () =>
+    prisma.datasource.findUnique({ where: { id } }),
+  )
+  if (!ds || ds.deleted) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
+  ensureTenantScope(ds)
+  await ensureDataScope(ds)
+  return ds
+}
+
+/**
  * 列表查询 (分页)
  */
 export async function list(query: {
@@ -138,13 +154,16 @@ export async function list(query: {
  * 详情查询
  */
 export async function getById(id: number) {
-  const ds = await prisma.datasource.findUnique({
-    where: { id },
-    include: {
-      creator: { select: { id: true, username: true, nickname: true } },
-      _count: { select: { datasets: true } },
-    },
-  })
+  const tenantId = getTenantId()
+  const ds = await cachedMetadata(buildMetaKey('dsrc', tenantId, id, 'detail'), () =>
+    prisma.datasource.findUnique({
+      where: { id },
+      include: {
+        creator: { select: { id: true, username: true, nickname: true } },
+        _count: { select: { datasets: true } },
+      },
+    }),
+  )
   if (!ds) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
   if (ds.deleted) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
   ensureTenantScope(ds)
@@ -212,6 +231,8 @@ export async function update(id: number, input: UpdateDatasourceInput) {
 
   // 清除连接池缓存 (配置已变更)
   releasePool(id)
+  // 元数据缓存一并失效 (名称/主机/库等会影响表结构缓存 key 之外的展示)
+  invalidateDatasourceMetadata(getTenantId(), id)
 
   return toVO(updated)
 }
@@ -220,6 +241,7 @@ export async function update(id: number, input: UpdateDatasourceInput) {
  * 删除数据源 (需保证无关联数据集)
  */
 export async function remove(id: number) {
+  const tenantId = getTenantId()
   // 使用 $transaction 保证检查 + 删除的原子性
   await prisma.$transaction(async (tx: any) => {
     const ds = await tx.datasource.findUnique({
@@ -238,6 +260,7 @@ export async function remove(id: number) {
   })
 
   releasePool(id)
+  invalidateDatasourceMetadata(tenantId, id)
 }
 
 /**
@@ -245,11 +268,7 @@ export async function remove(id: number) {
  * P0 修复: 使用 testConnection 工具函数替代新建单连接
  */
 export async function test(id: number) {
-  const ds = await prisma.datasource.findUnique({ where: { id } })
-  if (!ds) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
-  if (ds.deleted) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
-  ensureTenantScope(ds)
-  await ensureDataScope(ds)
+  const ds = await loadDatasourceRecord(id)
 
   const cfg = buildDsConfig(ds)
 
@@ -268,6 +287,7 @@ export async function test(id: number) {
   } catch (err) {
     // 标记为未连接
     await prisma.datasource.update({ where: { id }, data: { status: 0 } })
+    invalidateDatasourceMetadata(ds.tenantId, id)
     throw new BizException(
       ErrorCode.DATASOURCE_CONNECT_FAILED,
       err instanceof Error ? err.message : undefined,
@@ -277,6 +297,7 @@ export async function test(id: number) {
   // 连接成功: 更新状态并返回表列表
   const tables = await getTableNames(cfg)
   await prisma.datasource.update({ where: { id }, data: { status: 1 } })
+  invalidateDatasourceMetadata(ds.tenantId, id)
 
   return {
     connected: true,
@@ -289,28 +310,20 @@ export async function test(id: number) {
  * 获取数据源的表列表
  */
 export async function listTables(id: number) {
-  const ds = await prisma.datasource.findUnique({ where: { id } })
-  if (!ds) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
-  if (ds.deleted) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
-  ensureTenantScope(ds)
-  await ensureDataScope(ds)
-
+  const ds = await loadDatasourceRecord(id)
   const cfg = buildDsConfig(ds)
-  return getTableNames(cfg)
+  return cachedMetadata(buildMetaKey('dsrc', ds.tenantId, id, 'tables'), () => getTableNames(cfg))
 }
 
 /**
  * P2 新增: 获取表的字段结构
  */
 export async function listTableFields(id: number, table: string) {
-  const ds = await prisma.datasource.findUnique({ where: { id } })
-  if (!ds) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
-  if (ds.deleted) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
-  ensureTenantScope(ds)
-  await ensureDataScope(ds)
-
+  const ds = await loadDatasourceRecord(id)
   const cfg = buildDsConfig(ds)
-  return getTableFields(cfg, table)
+  return cachedMetadata(buildMetaKey('dsrc', ds.tenantId, id, 'fields', table), () =>
+    getTableFields(cfg, table),
+  )
 }
 
 /**
@@ -318,34 +331,32 @@ export async function listTableFields(id: number, table: string) {
  * 供前端 Schema 浏览器展示。为避免库过大, 仅返回表名 + 字段名/类型, 不返回数据。
  */
 export async function getSchema(id: number) {
-  const ds = await prisma.datasource.findUnique({ where: { id } })
-  if (!ds) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
-  if (ds.deleted) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
-  ensureTenantScope(ds)
-  await ensureDataScope(ds)
-
+  const ds = await loadDatasourceRecord(id)
   const cfg = buildDsConfig(ds)
-  const tables = await getTableNames(cfg)
 
-  // 并发获取每张表的字段 (限制并发数避免压垮数据库)
-  const CONCURRENCY = 5
-  const result: SchemaTableNode[] = []
+  return cachedMetadata(buildMetaKey('dsrc', ds.tenantId, id, 'schema'), async () => {
+    const tables = await getTableNames(cfg)
 
-  for (let i = 0; i < tables.length; i += CONCURRENCY) {
-    const batch = tables.slice(i, i + CONCURRENCY)
-    const fieldsList = await Promise.all(
-      batch.map((t) => getTableFields(cfg, t).catch(() => [] as TableField[])),
-    )
-    batch.forEach((t, idx) => {
-      result.push({ name: t, fields: fieldsList[idx] })
-    })
-  }
+    // 并发获取每张表的字段 (限制并发数避免压垮数据库)
+    const CONCURRENCY = 5
+    const result: SchemaTableNode[] = []
 
-  return {
-    database: ds.database,
-    tableCount: tables.length,
-    tables: result,
-  }
+    for (let i = 0; i < tables.length; i += CONCURRENCY) {
+      const batch = tables.slice(i, i + CONCURRENCY)
+      const fieldsList = await Promise.all(
+        batch.map((t) => getTableFields(cfg, t).catch(() => [] as TableField[])),
+      )
+      batch.forEach((t, idx) => {
+        result.push({ name: t, fields: fieldsList[idx] })
+      })
+    }
+
+    return {
+      database: ds.database,
+      tableCount: tables.length,
+      tables: result,
+    }
+  })
 }
 
 /**
@@ -353,11 +364,7 @@ export async function getSchema(id: number) {
  * 通过数据源 ID 获取可直接执行 SQL 的数据库连接配置 (已解密密码)
  */
 export async function getDsConfigForQuery(id: number): Promise<DataSourceConfig> {
-  const ds = await prisma.datasource.findUnique({ where: { id } })
-  if (!ds) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
-  if (ds.deleted) throw new BizException(ErrorCode.DATASOURCE_NOT_FOUND, undefined, 404)
-  ensureTenantScope(ds)
-  await ensureDataScope(ds)
+  const ds = await loadDatasourceRecord(id)
   // SSRF 防护: 查询路径执行前的核心防线 (db-pool 内部还有同步兜底)
   await assertSafeDbHost(ds.host)
   return buildDsConfig(ds)

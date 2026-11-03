@@ -19,6 +19,7 @@ import { ErrorCode } from '../../constants/error-code'
 import { getTenantId, getRequestContext, ensureTenantScope } from '../../utils/request-context'
 import { ensureDataScope } from '../../utils/data-scope'
 import { invalidateDatasetCache } from '../../utils/cache'
+import { buildMetaKey, cachedMetadata, invalidateDatasetMetadata } from '../../utils/metadata-cache'
 import { isSubjectApplicable, type SubjectContext } from '../../utils/row-permission'
 import { normalizeDeniedFieldList } from '../../utils/column-permission'
 import logger from '../../utils/logger'
@@ -100,6 +101,7 @@ export async function create(datasetId: number, input: ColumnPermissionInput) {
     },
   })
   invalidateDatasetCache(ds.tenantId, datasetId)
+  invalidateDatasetMetadata(ds.tenantId, datasetId)
   logger.info({ datasetId, ruleId: rule.id }, '新增列级权限规则')
   return rule
 }
@@ -123,6 +125,7 @@ export async function update(datasetId: number, ruleId: number, input: ColumnPer
     },
   })
   invalidateDatasetCache(ds.tenantId, datasetId)
+  invalidateDatasetMetadata(ds.tenantId, datasetId)
   logger.info({ datasetId, ruleId }, '更新列级权限规则')
   return rule
 }
@@ -136,6 +139,7 @@ export async function remove(datasetId: number, ruleId: number) {
     data: { deleted: true, updateBy: getRequestContext()?.username || 'system' },
   })
   invalidateDatasetCache(ds.tenantId, datasetId)
+  invalidateDatasetMetadata(ds.tenantId, datasetId)
   logger.info({ datasetId, ruleId }, '删除列级权限规则')
 }
 
@@ -149,33 +153,41 @@ export async function loadEffectiveColumnDeniedFields(datasetId: number): Promis
   const tenantId = getTenantId()
   if (!ctx) return new Set()
 
-  const candidates = await prisma.columnPermission.findMany({
-    where: { datasetId, tenantId, deleted: false, enabled: true },
-    orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
-  })
-  if (candidates.length === 0) return new Set()
+  const roleIds = ctx.roleIds && ctx.roleIds.length > 0 ? ctx.roleIds : [ctx.roleId]
+  const cacheKey = buildMetaKey('ds', tenantId, datasetId, 'cols', ctx.userId, roleIds.join('_'))
 
-  let deptId: number | null = null
-  if (candidates.some((r) => r.subjectType === 'dept')) {
-    const user = await prisma.user.findUnique({
-      where: { id: ctx.userId },
-      select: { deptId: true },
+  // 缓存字符串数组, 每次返回新的 Set, 避免调用方修改缓存对象
+  const deniedFields = await cachedMetadata<string[]>(cacheKey, async () => {
+    const candidates = await prisma.columnPermission.findMany({
+      where: { datasetId, tenantId, deleted: false, enabled: true },
+      orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
     })
-    deptId = user?.deptId ?? null
-  }
+    if (candidates.length === 0) return []
 
-  const subjectContext: SubjectContext = {
-    userId: ctx.userId,
-    roleIds: ctx.roleIds && ctx.roleIds.length > 0 ? ctx.roleIds : [ctx.roleId],
-    deptId,
-  }
+    let deptId: number | null = null
+    if (candidates.some((r) => r.subjectType === 'dept')) {
+      const user = await prisma.user.findUnique({
+        where: { id: ctx.userId },
+        select: { deptId: true },
+      })
+      deptId = user?.deptId ?? null
+    }
 
-  const denied = new Set<string>()
-  for (const rule of candidates) {
-    if (!isSubjectApplicable(rule, subjectContext)) continue
-    for (const field of normalizeFields(rule.fields)) denied.add(field)
-  }
-  return denied
+    const subjectContext: SubjectContext = {
+      userId: ctx.userId,
+      roleIds,
+      deptId,
+    }
+
+    const denied = new Set<string>()
+    for (const rule of candidates) {
+      if (!isSubjectApplicable(rule, subjectContext)) continue
+      for (const field of normalizeFields(rule.fields)) denied.add(field)
+    }
+    return [...denied]
+  })
+
+  return new Set(deniedFields)
 }
 
 export const columnPermissionService = {

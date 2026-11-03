@@ -133,8 +133,14 @@ app.use(
   }),
 )
 
-// 4.5 静态素材文件服务 (无需认证, /uploads/ 前缀)
-const UPLOAD_DIR = path.join(process.cwd(), 'uploads')
+// 4.5 静态素材文件服务 (/uploads/ 前缀)
+const UPLOAD_DIR = path.resolve(process.cwd(), 'uploads')
+// 禁止直接内联渲染的可执行/结构化文本类型, 防止存储型 XSS
+const UPLOAD_BLOCKED_EXT = new Set(['.html', '.htm', '.xhtml', '.js', '.mjs', '.json', '.xml', '.swf'])
+// 图片/视频/PDF 内联展示, 其余类型强制下载
+const UPLOAD_INLINE_EXT = new Set([
+  '.svg', '.mp4', '.webm', '.mov', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.pdf',
+])
 // 🔑 根据扩展名推断 Content-Type, 否则 Koa 默认返回 octet-stream, 浏览器无法渲染 SVG/MP4
 const MIME_MAP: Record<string, string> = {
   '.svg': 'image/svg+xml',
@@ -147,20 +153,34 @@ const MIME_MAP: Record<string, string> = {
   '.gif': 'image/gif',
   '.webp': 'image/webp',
   '.bmp': 'image/bmp',
-  '.json': 'application/json',
+  '.pdf': 'application/pdf',
 }
 app.use(async (ctx, next) => {
   if (ctx.path.startsWith('/uploads/')) {
     const relativePath = ctx.path.slice('/uploads/'.length)
-    // 防止路径遍历攻击
-    const filePath = path.join(UPLOAD_DIR, relativePath)
-    if (filePath.startsWith(UPLOAD_DIR) && fs.existsSync(filePath)) {
+    // 防止路径遍历攻击: path.resolve + path.relative, 而不是字符串前缀判断
+    const filePath = path.resolve(UPLOAD_DIR, relativePath)
+    const rel = path.relative(UPLOAD_DIR, filePath)
+    const insideUploadDir = rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
+    const ext = path.extname(filePath).toLowerCase()
+    if (insideUploadDir && !UPLOAD_BLOCKED_EXT.has(ext) && fs.existsSync(filePath)) {
       const stat = fs.statSync(filePath)
       if (stat.isFile()) {
-        const ext = path.extname(filePath).toLowerCase()
         ctx.set('Content-Type', MIME_MAP[ext] || 'application/octet-stream')
+        ctx.set('X-Content-Type-Options', 'nosniff')
+        ctx.set('Referrer-Policy', 'no-referrer')
+        // 即使是 SVG 也只能作为图片渲染, 不允许执行脚本/加载外部资源
+        ctx.set(
+          'Content-Security-Policy',
+          "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox",
+        )
+        ctx.set(
+          'Content-Disposition',
+          `${UPLOAD_INLINE_EXT.has(ext) ? 'inline' : 'attachment'}; filename="${encodeURIComponent(path.basename(filePath))}"`,
+        )
+        // 文件名包含随机 UUID, 可安全长缓存
+        ctx.set('Cache-Control', 'public, max-age=604800, immutable')
         ctx.body = fs.createReadStream(filePath)
-        ctx.set('Cache-Control', 'public, max-age=86400')
         return
       }
     }

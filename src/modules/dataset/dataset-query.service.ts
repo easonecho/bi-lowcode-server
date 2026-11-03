@@ -15,8 +15,8 @@ import { datasourceService } from '../datasource/datasource.service'
 import { prisma } from '../../config/prisma'
 import logger from '../../utils/logger'
 import type { FieldDef, ParamDef, PreviewDatasetInput } from './dataset.dto'
-import { getTenantId, ensureTenantScope, getRequestContext } from '../../utils/request-context'
-import { ensureDataScope } from '../../utils/data-scope'
+import { getTenantId, getRequestContext } from '../../utils/request-context'
+import { loadDatasetMeta } from './dataset-metadata.service'
 import { buildSqlWhereFromRules, filterRowsByRules } from '../../utils/row-permission'
 import {
   assertColumnsAllowed,
@@ -86,14 +86,7 @@ export async function execute(
   paramValues?: ParamValues,
   opts?: { bypassExtract?: boolean },
 ) {
-  const ds = await prisma.dataset.findUnique({
-    where: { id },
-    include: { datasource: true },
-  })
-  if (!ds) throw BizException.notFound(ErrorCode.DATASET_NOT_FOUND)
-  if (ds.deleted) throw BizException.notFound(ErrorCode.DATASET_NOT_FOUND)
-  ensureTenantScope(ds)
-  await ensureDataScope(ds)
+  const ds = await loadDatasetMeta(id)
 
   // 🔑 行级权限: 取当前用户对该数据集生效的规则 (SQL / 文件数据集共用)
   //    缓存 key 追加用户维度, 避免不同用户的行级过滤结果互相串用
@@ -299,14 +292,7 @@ export async function execute(
  *   - 文件数据集 / 抽取快照: 走 execute 取回已应用 RLS/字段配置的行, 再内存聚合
  */
 export async function query(id: number, spec: AggregateSpec, paramValues?: ParamValues) {
-  const ds = await prisma.dataset.findUnique({
-    where: { id },
-    include: { datasource: true },
-  })
-  if (!ds) throw BizException.notFound(ErrorCode.DATASET_NOT_FOUND)
-  if (ds.deleted) throw BizException.notFound(ErrorCode.DATASET_NOT_FOUND)
-  ensureTenantScope(ds)
-  await ensureDataScope(ds)
+  const ds = await loadDatasetMeta(id)
 
   if (!Array.isArray(spec.metrics) || spec.metrics.length === 0) {
     throw new BizException(ErrorCode.PARAM_ERROR, '至少需要一个聚合指标')

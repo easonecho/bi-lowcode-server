@@ -20,6 +20,7 @@ import {
   executeDatasetSchema,
   pageDatasetSchema,
   queryDatasetSchema,
+  batchDatasetSchema,
   updateExtractRefreshSchema,
   validateCalcExpressionSchema,
   createRowPermissionSchema,
@@ -97,6 +98,17 @@ router.post(
     ctx.body = ResponseUtil.success(
       await datasetService.previewSql(ctx.request.body as any, userId),
     )
+  },
+)
+
+/** POST /api/datasets/batch-query 批量取数 (看板首屏一次请求多个数据集) */
+router.post(
+  '/batch-query',
+  requirePermission('dataset:view'),
+  validate(batchDatasetSchema),
+  async (ctx) => {
+    const body = ctx.request.body as { items: any[] }
+    ctx.body = ResponseUtil.success(await datasetService.batchQuery(body.items))
   },
 )
 

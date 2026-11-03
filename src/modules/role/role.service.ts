@@ -10,6 +10,7 @@ import { prismaTransaction } from '../../utils/base-service'
 import { CreateRoleInput, UpdateRoleInput } from './role.dto'
 import { getTenantId, ensureTenantScope } from '../../utils/request-context'
 import { getMenuIdsByRoleId, assignRoleMenus } from '../menu/menu.service'
+import { invalidateRolePermissionCache } from '../../utils/role-cache'
 
 // 内置角色 ID (1=超级管理员, 2=普通用户, 3=访客) - 不可修改/删除
 const BUILTIN_ROLE_IDS = new Set([1, 2, 3])
@@ -127,6 +128,8 @@ export async function update(id: number, input: UpdateRoleInput) {
     where: { id },
     data: { ...input, updateBy: 'system' } as any,
   })
+  // 权限可能变更, 立即失效角色权限缓存
+  invalidateRolePermissionCache(id)
   logger.info({ id }, '更新角色')
   return toVO(updated)
 }
@@ -147,6 +150,7 @@ export async function remove(id: number) {
     }
     await tx.role.update({ where: { id }, data: { deleted: true } })
   })
+  invalidateRolePermissionCache(id)
   logger.info({ id }, '删除角色')
 }
 

@@ -17,6 +17,7 @@
  */
 
 import mysql, { Pool as MysqlPool, PoolOptions as MysqlPoolOptions } from 'mysql2/promise'
+import { config } from '../config'
 import { decrypt } from './crypto'
 import { BizException } from './biz-error'
 import { ErrorCode } from '../constants/error-code'
@@ -286,7 +287,14 @@ function notSupported(type: string): BizException {
 // 缓存层 + 对外导出 API (保持与旧签名一致, 无破坏性)
 // ============================================================================
 
-const adapterCache = new Map<number, DbAdapter>()
+const adapterCache = new Map<number, AdapterCacheEntry>()
+
+interface AdapterCacheEntry {
+  adapter: DbAdapter
+  lastUsedAt: number
+  /** 正在使用该 adapter 的查询数, 避免回收正在执行的连接池 */
+  active: number
+}
 
 function createAdapter(ds: DataSourceConfig): DbAdapter {
   switch (ds.type) {
@@ -305,18 +313,65 @@ function createAdapter(ds: DataSourceConfig): DbAdapter {
 }
 
 /**
+ * 连接池数量超过上限时, 按 LRU 释放最久未使用且空闲的 adapter,
+ * 避免接入大量数据源后 MySQL 连接数被无限放大。
+ */
+function evictExcessAdapters(): void {
+  while (adapterCache.size > config.dbPoolMaxPools) {
+    let victimId: number | null = null
+    let oldest = Number.POSITIVE_INFINITY
+    for (const [id, entry] of adapterCache) {
+      if (entry.active === 0 && entry.lastUsedAt < oldest) {
+        oldest = entry.lastUsedAt
+        victimId = id
+      }
+    }
+    if (victimId === null) return // 全部在用, 等查询结束后再回收
+    const victim = adapterCache.get(victimId)
+    adapterCache.delete(victimId)
+    if (victim) Promise.resolve(victim.adapter.release()).catch(() => {})
+    logger.warn(
+      { datasourceId: victimId, maxPools: config.dbPoolMaxPools },
+      '外部数据源连接池数量超限, 已释放最久未使用的空闲连接池',
+    )
+  }
+}
+
+function acquireAdapterEntry(ds: DataSourceConfig): AdapterCacheEntry {
+  // SSRF 纵深防御: 同步字面校验 (环回/内网 IP/危险主机名), DNS 级校验在异步入口
+  assertSafeDbHostSync(ds.host)
+  let entry = adapterCache.get(ds.id)
+  if (!entry) {
+    entry = { adapter: createAdapter(ds), lastUsedAt: Date.now(), active: 0 }
+    adapterCache.set(ds.id, entry)
+    evictExcessAdapters()
+  }
+  entry.active += 1
+  entry.lastUsedAt = Date.now()
+  return entry
+}
+
+function releaseAdapterEntry(entry: AdapterCacheEntry): void {
+  entry.active = Math.max(0, entry.active - 1)
+  entry.lastUsedAt = Date.now()
+  evictExcessAdapters()
+}
+
+/**
  * 获取数据源 DbAdapter (带缓存)
  * 历史兼容: 导出仍叫 getPool, 但返回 Adapter (内部调用方可按需要直接用 query)
  */
 export function getAdapter(ds: DataSourceConfig): DbAdapter {
   // SSRF 纵深防御: 同步字面校验 (环回/内网 IP/危险主机名), DNS 级校验在异步入口
   assertSafeDbHostSync(ds.host)
-  let adapter = adapterCache.get(ds.id)
-  if (!adapter) {
-    adapter = createAdapter(ds)
-    adapterCache.set(ds.id, adapter)
+  let entry = adapterCache.get(ds.id)
+  if (!entry) {
+    entry = { adapter: createAdapter(ds), lastUsedAt: Date.now(), active: 0 }
+    adapterCache.set(ds.id, entry)
+    evictExcessAdapters()
   }
-  return adapter
+  entry.lastUsedAt = Date.now()
+  return entry.adapter
 }
 
 /** @deprecated 历史兼容: 旧代码调用 getPool -> 返回的是 mysql Pool。请改用 getAdapter(ds).query() */
@@ -350,14 +405,16 @@ export async function executeQuery<T = any>(
     assertReadonlyQuery(sql)
   }
 
-  const adapter = getAdapter(ds)
+  const entry = acquireAdapterEntry(ds)
   try {
-    return await adapter.query<T>(sql, values as any[] | undefined)
+    return await entry.adapter.query<T>(sql, values as any[] | undefined)
   } catch (err: any) {
     if (ds.type === 'mysql' && MysqlAdapter.isConnectionError(err)) {
       releasePool(ds.id)
     }
     throw err
+  } finally {
+    releaseAdapterEntry(entry)
   }
 }
 
@@ -387,8 +444,12 @@ export async function testConnection(ds: Omit<DataSourceConfig, 'id'>): Promise<
  */
 export async function getTableNames(ds: DataSourceConfig): Promise<string[]> {
   await assertSafeDbHost(ds.host)
-  const adapter = getAdapter(ds)
-  return adapter.listTables(ds.database)
+  const entry = acquireAdapterEntry(ds)
+  try {
+    return await entry.adapter.listTables(ds.database)
+  } finally {
+    releaseAdapterEntry(entry)
+  }
 }
 
 /**
@@ -396,17 +457,21 @@ export async function getTableNames(ds: DataSourceConfig): Promise<string[]> {
  */
 export async function getTableFields(ds: DataSourceConfig, table: string): Promise<TableField[]> {
   await assertSafeDbHost(ds.host)
-  const adapter = getAdapter(ds)
-  return adapter.describeTable(ds.database, table)
+  const entry = acquireAdapterEntry(ds)
+  try {
+    return await entry.adapter.describeTable(ds.database, table)
+  } finally {
+    releaseAdapterEntry(entry)
+  }
 }
 
 /**
  * 释放指定数据源的底层连接
  */
 export function releasePool(datasourceId: number): void {
-  const adapter = adapterCache.get(datasourceId)
-  if (adapter) {
-    Promise.resolve(adapter.release()).catch(() => {})
+  const entry = adapterCache.get(datasourceId)
+  if (entry) {
+    Promise.resolve(entry.adapter.release()).catch(() => {})
     adapterCache.delete(datasourceId)
   }
 }
@@ -417,7 +482,7 @@ export function releasePool(datasourceId: number): void {
 export async function releaseAllPools(): Promise<void> {
   const all = Array.from(adapterCache.values())
   adapterCache.clear()
-  await Promise.all(all.map((a) => Promise.resolve(a.release()).catch(() => {})))
+  await Promise.all(all.map((e) => Promise.resolve(e.adapter.release()).catch(() => {})))
 }
 
 /**

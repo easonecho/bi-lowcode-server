@@ -10,6 +10,7 @@ import { parsePagination, paginate } from '../../utils/paginate'
 import { getTenantId } from '../../utils/request-context'
 import logger from '../../utils/logger'
 import { prismaTransaction } from '../../utils/base-service'
+import { bumpAuthVersion } from '../../utils/auth-version'
 import { CreateUserInput, UpdateUserInput } from './user.dto'
 
 // 响应不含 password
@@ -106,6 +107,10 @@ export async function update(id: number, input: UpdateUserInput) {
     where: { id },
     data: { ...input, updateBy: 'system' } as any,
   })
+  // 状态/角色变更后, 旧 token 立即失效
+  if (input.status !== undefined || input.roleId !== undefined) {
+    await bumpAuthVersion(id)
+  }
   logger.info({ id }, '更新用户')
   return toVO(updated)
 }
@@ -124,6 +129,8 @@ export async function remove(id: number, operatorUserId: number) {
     if (!u) throw BizException.notFound(ErrorCode.USER_NOT_FOUND)
     await tx.user.update({ where: { id }, data: { deleted: true } })
   })
+  // 删除后旧 token 立即失效
+  await bumpAuthVersion(id)
   logger.info({ id, operatorUserId }, '删除用户')
 }
 
@@ -139,6 +146,8 @@ export async function changeRole(id: number, roleId: number) {
     .catch((e: any) => {
       if (e?.code !== 'P2002') throw e
     })
+  // 角色变更后旧 token 立即失效
+  await bumpAuthVersion(id)
   logger.info({ id, roleId }, '变更用户角色')
   return toVO(u)
 }
@@ -155,6 +164,8 @@ export async function resetPassword(id: number, password: string, operatorId: nu
     where: { id },
     data: { password: hashedPassword, updateBy: 'system' },
   })
+  // 改密后旧 token 立即失效
+  await bumpAuthVersion(id)
   logger.info({ id, operatorId }, '重置用户密码')
   return toVO(updated)
 }

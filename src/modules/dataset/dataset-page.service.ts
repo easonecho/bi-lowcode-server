@@ -15,12 +15,12 @@ import { executeQuery } from '../../utils/db-pool'
 import { datasourceService } from '../datasource/datasource.service'
 import logger from '../../utils/logger'
 import type { FieldDef, ParamDef } from './dataset.dto'
-import { getTenantId, ensureTenantScope, getRequestContext } from '../../utils/request-context'
-import { ensureDataScope } from '../../utils/data-scope'
+import { getTenantId, getRequestContext } from '../../utils/request-context'
 import { buildSqlWhereFromRules, filterRowsByRules, type RowCondition, type RowVars } from '../../utils/row-permission'
 import { expandDeniedFields, filterResultColumns } from '../../utils/column-permission'
 import { rowPermissionService } from './row-permission.service'
 import { columnPermissionService } from './column-permission.service'
+import { loadDatasetMeta } from './dataset-metadata.service'
 import { buildDatasetCacheKey, getDatasetCache, setDatasetCache } from '../../utils/cache'
 import { quoteIdentifier } from '../../utils/aggregate'
 import {
@@ -243,13 +243,7 @@ export async function fetchPage(
   id: number,
   opts: DatasetPageOptions = {},
 ): Promise<DatasetPageResult> {
-  const ds = await prisma.dataset.findUnique({
-    where: { id },
-    include: { datasource: true },
-  })
-  if (!ds || ds.deleted) throw BizException.notFound(ErrorCode.DATASET_NOT_FOUND)
-  ensureTenantScope(ds)
-  await ensureDataScope(ds)
+  const ds = await loadDatasetMeta(id)
 
   const tenantId = getTenantId()
   const cacheUserId = getRequestContext()?.userId ?? 0

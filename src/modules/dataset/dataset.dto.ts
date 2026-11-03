@@ -7,6 +7,7 @@
 
 import { z } from 'zod'
 import { paginationSchema, idParamSchema } from '../../middleware/validate'
+import { MAX_QUERY_LIMIT } from './dataset-helpers'
 
 /** 参数定义 (参数化查询) */
 export const paramDefSchema = z.object({
@@ -259,10 +260,63 @@ export const queryDatasetSchema = idParamSchema.extend({
   body: datasetQueryBodySchema,
 })
 
+// ============================================================================
+// 批量取数 (POST /api/datasets/batch-query)
+// ============================================================================
+
+/**
+ * 批量取数请求体。
+ * 看板首屏通常有 10~20 个图表，逐图表请求会重复执行鉴权、租户上下文与元数据查询；
+ * 合并成一次请求后，后端可复用请求上下文与元数据缓存。
+ */
+export const batchDatasetSchema = z.object({
+  body: z.object({
+    items: z
+      .array(
+        z.discriminatedUnion('kind', [
+          z.object({
+            /** 客户端标识 (可选)，用于自行对应请求与响应 */
+            key: z.string().max(100).optional(),
+            kind: z.literal('execute'),
+            datasetId: z.coerce.number().int().positive(),
+            limit: z.coerce.number().int().min(1).max(MAX_QUERY_LIMIT).optional(),
+            params: z.record(z.string(), z.any()).optional(),
+          }),
+          z.object({
+            key: z.string().max(100).optional(),
+            kind: z.literal('query'),
+            datasetId: z.coerce.number().int().positive(),
+            query: datasetQueryBodySchema,
+          }),
+          z.object({
+            key: z.string().max(100).optional(),
+            kind: z.literal('page'),
+            datasetId: z.coerce.number().int().positive(),
+            page: pageDatasetSchema.shape.body.unwrap().optional(),
+          }),
+        ]),
+      )
+      .min(1, '至少需要一个取数项')
+      .max(20, '单次最多 20 个取数项')
+      .refine(
+        (items) => {
+          const keys = items
+            .map((item) => item.key)
+            .filter((key): key is string => typeof key === 'string' && key !== '')
+          return new Set(keys).size === keys.length
+        },
+        { message: '批量取数项 key 不能重复' },
+      ),
+  }),
+})
+
 export type CreateDatasetInput = z.infer<typeof createDatasetSchema>['body']
 export type UpdateDatasetInput = z.infer<typeof updateDatasetSchema>['body']
 export type PreviewDatasetInput = z.infer<typeof previewDatasetSchema>['body']
 export type ParamDef = z.infer<typeof paramDefSchema>
 export type FieldDef = z.infer<typeof fieldDefSchema>
+/** 批量取数请求体 / 单项类型 */
+export type BatchDatasetInput = z.infer<typeof batchDatasetSchema>['body']
+export type BatchDatasetItem = BatchDatasetInput['items'][number]
 /** 字段显示格式 (语义层) */
 export type FieldFormat = z.infer<typeof fieldFormatSchema>
