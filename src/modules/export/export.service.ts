@@ -1,7 +1,11 @@
 ﻿/**
- * 数据导出模块 Service (P1: 新增 xlsx 格式)
- * 支持 CSV / JSON / Excel(xlsx) 三种格式
+ * 数据导出模块 Service
+ * 支持 CSV / JSON / Excel(xlsx) 三种格式。
+ *
+ * P1 优化: 全部改为流式序列化, 避免 1 万行 × N 列先拼成超大字符串/整份 xlsx Buffer;
+ * Koa 直接把 Readable 管道给客户端, 内存占用只与单个分块有关。
  */
+import { Readable, PassThrough } from 'node:stream'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
 import { datasetService } from '../dataset/dataset.service'
@@ -11,72 +15,121 @@ import logger from '../../utils/logger'
 import ExcelJS from 'exceljs'
 
 /** 导出行数上限: 与数据集查询硬上限保持一致 */
-const MAX_EXPORT_ROWS = MAX_QUERY_LIMIT
+export const MAX_EXPORT_ROWS = MAX_QUERY_LIMIT
+/** CSV/JSON 每次写入的行数 (兼顾背压与字符串拼接开销) */
+const STREAM_CHUNK_ROWS = 500
 
 /** 导出文件类型 */
 export type ExportFormat = 'csv' | 'json' | 'xlsx'
 
-/** 导出结果 */
-export interface ExportResult {
+/** 流式导出结果: stream 由路由层直接交给 Koa 管道输出 */
+export interface ExportStreamResult {
   filename: string
   contentType: string
-  body: string | Buffer
+  stream: Readable
   /** 实际导出行数 */
   rowCount: number
   /** 是否因行数上限被截断 (前端可提示用户缩小筛选范围) */
   truncated: boolean
+  /** 本次导出使用的行数上限 */
+  limit: number
 }
 
-function rowsToCsv(columns: string[], rows: any[]): string {
-  const escape = (v: any): string => {
-    if (v === null || v === undefined) return ''
-    let s = typeof v === 'string' ? v : String(v)
-    if (/[",\n]/.test(s)) s = `"${s.replace(/"/g, '""')}"`
-    return s
-  }
-  const header = columns.map(escape).join(',')
-  const lines = rows.map((row) => columns.map((c) => escape(row[c])).join(','))
-  return `\uFEFF${[header, ...lines].join('\n')}`
+function escapeCsv(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  let s = typeof value === 'string' ? value : String(value)
+  if (/[",\n\r]/.test(s)) s = `"${s.replace(/"/g, '""')}"`
+  return s
 }
 
-async function rowsToXlsx(columns: string[], rows: any[], sheetName = 'Sheet1'): Promise<Buffer> {
-  const wb = new ExcelJS.Workbook()
-  const ws = wb.addWorksheet(sheetName)
-  // 表头
-  ws.columns = columns.map((col) => ({
+function csvRows(columns: string[], rows: any[]): string {
+  return `${rows.map((row) => columns.map((c) => escapeCsv(row[c])).join(',')).join('\n')}\n`
+}
+
+/** CSV 流: BOM + 表头 + 每 500 行一个分块 */
+export function createCsvStream(columns: string[], rows: any[]): Readable {
+  return Readable.from(
+    (function* () {
+      yield `\uFEFF${columns.map(escapeCsv).join(',')}\n`
+      for (let i = 0; i < rows.length; i += STREAM_CHUNK_ROWS) {
+        yield csvRows(columns, rows.slice(i, i + STREAM_CHUNK_ROWS))
+      }
+    })(),
+  )
+}
+
+/** JSON 流: 逐行 JSON.stringify, 避免一次分配整份文档 */
+export function createJsonStream(
+  columns: string[],
+  rows: any[],
+  extra?: Record<string, unknown>,
+): Readable {
+  return Readable.from(
+    (function* () {
+      const extraInner = extra ? JSON.stringify(extra).slice(1, -1) : ''
+      const extraPart = extraInner ? `${extraInner},` : ''
+      // JSON.stringify(object).slice(1,-1) 得到 'a":1,"b":2' 去掉首尾花括号
+      yield `{${extraPart}"columns":${JSON.stringify(columns)},"rows":[`
+      for (let i = 0; i < rows.length; i += STREAM_CHUNK_ROWS) {
+        const chunk = rows
+          .slice(i, i + STREAM_CHUNK_ROWS)
+          .map((row) => JSON.stringify(row))
+          .join(',')
+        yield i === 0 ? chunk : `,${chunk}`
+      }
+      yield ']}'
+    })(),
+  )
+}
+
+/** Excel 工作表名清洗: 去掉非法字符并限制 31 字符 */
+function safeSheetName(name: string): string {
+  const cleaned = String(name || 'Sheet1')
+    .replace(/[[\]:*?/\\]/g, '_')
+    .trim()
+  return (cleaned || 'Sheet1').slice(0, 31)
+}
+
+/**
+ * XLSX 流: 使用 ExcelJS streaming writer 逐行 commit。
+ * 为保证大文件速度, 只保留表头样式, 不再逐单元格加边框/对齐。
+ */
+export function createXlsxStream(columns: string[], rows: any[], sheetName = 'Sheet1'): Readable {
+  const out = new PassThrough({ highWaterMark: 64 * 1024 })
+  const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({
+    stream: out,
+    useStyles: true,
+    useSharedStrings: false,
+  })
+  const worksheet = workbook.addWorksheet(safeSheetName(sheetName))
+  worksheet.columns = columns.map((col) => ({
     header: col,
     key: col,
-    width: Math.max(col.length * 2, 12),
+    width: Math.max(Math.min(String(col).length * 2, 50), 12),
   }))
-  // 表头样式
-  ws.getRow(1).font = { bold: true }
-  ws.getRow(1).fill = {
+
+  const header = worksheet.getRow(1)
+  header.font = { bold: true }
+  header.fill = {
     type: 'pattern',
     pattern: 'solid',
     fgColor: { argb: 'FFE0E7FF' },
   }
-  // 数据行
-  for (const row of rows) {
-    const r = ws.addRow(row)
-    // 自动类型: 数字右对齐
-    r.eachCell((cell) => {
-      if (typeof cell.value === 'number') {
-        cell.alignment = { horizontal: 'right' }
-      }
-    })
-  }
-  // 边框
-  ws.eachRow((row) => {
-    row.eachCell((cell) => {
-      cell.border = {
-        top: { style: 'thin', color: { argb: 'FFD0D0D0' } },
-        left: { style: 'thin', color: { argb: 'FFD0D0D0' } },
-        bottom: { style: 'thin', color: { argb: 'FFD0D0D0' } },
-        right: { style: 'thin', color: { argb: 'FFD0D0D0' } },
-      }
-    })
+  header.commit()
+
+  // 不 await 整个 workbook.commit(): 让数据边写边管道给 HTTP 响应
+  void (async () => {
+    for (const row of rows) {
+      worksheet.addRow(row).commit()
+    }
+    worksheet.commit()
+    await workbook.commit()
+  })().catch((err) => {
+    logger.warn({ err }, 'xlsx 流式导出失败')
+    out.destroy(err)
   })
-  return (await wb.xlsx.writeBuffer()) as unknown as Buffer
+
+  return out
 }
 
 function buildFilename(name: string, fmt: ExportFormat, custom?: string): string {
@@ -85,82 +138,88 @@ function buildFilename(name: string, fmt: ExportFormat, custom?: string): string
   return `${safe}_${stamp}.${fmt}`
 }
 
-/** 导出数据集 */
-export async function exportDataset(
-  datasetId: number,
+function buildStream(
+  columns: string[],
+  rows: any[],
   format: ExportFormat,
-  opts?: { limit?: number; filename?: string },
-): Promise<ExportResult> {
-  const dataset = await datasetService.getById(datasetId)
-  // 与 execute 的硬上限保持一致，避免传入 50000 后被静默截断为 10000
-  const { columns, rows, truncated } = (await datasetService.execute(
-    datasetId,
-    opts?.limit || MAX_EXPORT_ROWS,
-  )) as { columns: string[]; rows: any[]; truncated?: boolean }
-
-  let body: string | Buffer
-  let contentType: string
-
+  sheetName: string,
+  extra?: Record<string, unknown>,
+): { stream: Readable; contentType: string } {
   if (format === 'csv') {
-    body = rowsToCsv(columns, rows)
-    contentType = 'text/csv; charset=utf-8'
-  } else if (format === 'json') {
-    body = JSON.stringify({ columns, rows }, null, 2)
-    contentType = 'application/json; charset=utf-8'
-  } else {
-    body = await rowsToXlsx(columns, rows, (dataset as any).name || '数据集')
-    contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    return { stream: createCsvStream(columns, rows), contentType: 'text/csv; charset=utf-8' }
   }
-
-  logger.info({ datasetId, format, rows: rows.length }, '导出数据集')
+  if (format === 'json') {
+    return {
+      stream: createJsonStream(columns, rows, extra),
+      contentType: 'application/json; charset=utf-8',
+    }
+  }
   return {
-    filename: buildFilename((dataset as any).name || 'dataset', format, opts?.filename),
-    contentType,
-    body,
-    rowCount: rows.length,
-    truncated: !!truncated,
+    stream: createXlsxStream(columns, rows, sheetName),
+    contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   }
 }
 
-/** 导出图表 */
-export async function exportChart(
+/** 导出数据集 (流式) */
+export async function streamDatasetExport(
+  datasetId: number,
+  format: ExportFormat,
+  opts?: { limit?: number; filename?: string },
+): Promise<ExportStreamResult> {
+  const dataset = await datasetService.getById(datasetId)
+  const limit = Math.min(Math.max(opts?.limit || MAX_EXPORT_ROWS, 1), MAX_EXPORT_ROWS)
+  const { columns, rows, truncated } = (await datasetService.execute(datasetId, limit)) as {
+    columns: string[]
+    rows: any[]
+    truncated?: boolean
+  }
+
+  const name = (dataset as any)?.name || 'dataset'
+  const { stream, contentType } = buildStream(columns, rows, format, name)
+
+  logger.info({ datasetId, format, rows: rows.length, truncated: !!truncated }, '导出数据集')
+  return {
+    filename: buildFilename(name, format, opts?.filename),
+    contentType,
+    stream,
+    rowCount: rows.length,
+    truncated: !!truncated,
+    limit,
+  }
+}
+
+/** 导出图表 (流式) */
+export async function streamChartExport(
   chartId: number,
   format: ExportFormat,
   opts?: { limit?: number; filename?: string },
-): Promise<ExportResult> {
+): Promise<ExportStreamResult> {
   const chart = await chartService.getById(chartId)
-  const result = await chartService.queryData(chartId, opts?.limit || MAX_EXPORT_ROWS)
+  const limit = Math.min(Math.max(opts?.limit || MAX_EXPORT_ROWS, 1), MAX_EXPORT_ROWS)
+  const result = await chartService.queryData(chartId, limit)
   const { columns, rows, truncated } = result as any
 
   if (!columns || !rows) {
     throw new BizException(ErrorCode.EXPORT_FAILED, '图表数据为空, 无法导出')
   }
 
-  let body: string | Buffer
-  let contentType: string
+  const name = (chart as any)?.name || 'chart'
+  const { stream, contentType } = buildStream(columns, rows, format, name, {
+    chart: result.chart,
+  })
 
-  if (format === 'csv') {
-    body = rowsToCsv(columns, rows)
-    contentType = 'text/csv; charset=utf-8'
-  } else if (format === 'json') {
-    body = JSON.stringify({ chart: result.chart, columns, rows }, null, 2)
-    contentType = 'application/json; charset=utf-8'
-  } else {
-    body = await rowsToXlsx(columns, rows, (chart as any).name || '图表')
-    contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-  }
-
-  logger.info({ chartId, format, rows: rows.length }, '导出图表')
+  logger.info({ chartId, format, rows: rows.length, truncated: !!truncated }, '导出图表')
   return {
-    filename: buildFilename((chart as any).name || 'chart', format, opts?.filename),
+    filename: buildFilename(name, format, opts?.filename),
     contentType,
-    body,
+    stream,
     rowCount: rows.length,
     truncated: !!truncated,
+    limit,
   }
 }
 
 export const exportService = {
-  exportDataset,
-  exportChart,
+  streamDatasetExport,
+  streamChartExport,
 }

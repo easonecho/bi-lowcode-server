@@ -16,7 +16,12 @@ import { datasourceService } from '../datasource/datasource.service'
 import logger from '../../utils/logger'
 import type { FieldDef, ParamDef } from './dataset.dto'
 import { getTenantId, getRequestContext } from '../../utils/request-context'
-import { buildSqlWhereFromRules, filterRowsByRules, type RowCondition, type RowVars } from '../../utils/row-permission'
+import {
+  buildSqlWhereFromRules,
+  filterRowsByRules,
+  type RowCondition,
+  type RowVars,
+} from '../../utils/row-permission'
 import { expandDeniedFields, filterResultColumns } from '../../utils/column-permission'
 import { rowPermissionService } from './row-permission.service'
 import { columnPermissionService } from './column-permission.service'
@@ -38,7 +43,7 @@ export const DEFAULT_PAGE_SIZE = 200
 /** 单页硬上限，避免分页接口被当成全量导出 */
 export const MAX_PAGE_SIZE = 1000
 /** 文件/抽取快照单次最多参与分页的原始行数 */
-const MAX_MATERIALIZED_ROWS = 100000
+export const MAX_MATERIALIZED_ROWS = 100000
 /** 分页基表短缓存：仅本机 L1，权限/数据变更会主动失效 */
 const PAGE_BASE_TTL_MS = 60_000
 
@@ -110,10 +115,7 @@ function mapFilterConditions(
   return filters.map((c) => {
     const def = fieldDefs?.find((f) => (f.alias || f.name) === c.field || f.name === c.field)
     if (def?.computed) {
-      throw new BizException(
-        ErrorCode.PARAM_ERROR,
-        `计算字段 "${c.field}" 不支持服务端分页筛选`,
-      )
+      throw new BizException(ErrorCode.PARAM_ERROR, `计算字段 "${c.field}" 不支持服务端分页筛选`)
     }
     const raw = def?.name ?? c.field
     if (deniedColumns.has(c.field) || deniedColumns.has(raw)) {
@@ -144,7 +146,7 @@ function sortRows<T extends Record<string, unknown>>(
   })
 }
 
-interface MaterializedBase {
+export interface MaterializedBase {
   columns: string[]
   rows: Record<string, unknown>[]
   rawRowCount: number
@@ -152,9 +154,9 @@ interface MaterializedBase {
 
 /**
  * 加载文件数据集 / 抽取快照的「已应用 RLS + 字段配置」结果。
- * 分页同一基表会被连续读取，按用户+参数缓存 60s，避免每页都重新解析整份 rows JSON。
+ * 分页/筛选候选值会重复读取同一基表，按用户+参数缓存 60s，避免重复解析整份 rows JSON。
  */
-async function loadMaterializedBase(args: {
+export async function loadMaterializedBase(args: {
   datasetId: number
   tenantId: number
   cacheUserId: number
@@ -177,18 +179,13 @@ async function loadMaterializedBase(args: {
     }
   }
 
-  const fullRows = Array.isArray(args.rawRows)
-    ? (args.rawRows as Record<string, unknown>[])
-    : []
+  const fullRows = Array.isArray(args.rawRows) ? (args.rawRows as Record<string, unknown>[]) : []
   const truncatedSource = fullRows.length > MAX_MATERIALIZED_ROWS
   const rawRows = truncatedSource ? fullRows.slice(0, MAX_MATERIALIZED_ROWS) : fullRows
   const scopedRows =
-    args.rowRules.length > 0
-      ? filterRowsByRules(rawRows, args.rowRules, args.rowVars)
-      : rawRows
+    args.rowRules.length > 0 ? filterRowsByRules(rawRows, args.rowRules, args.rowVars) : rawRows
   const transformed = applyFieldConfig(scopedRows, args.fieldDefs)
-  const columns =
-    transformed.columns.length > 0 ? transformed.columns : args.storedColumns
+  const columns = transformed.columns.length > 0 ? transformed.columns : args.storedColumns
 
   const base: MaterializedBase = {
     columns,
@@ -265,9 +262,7 @@ export async function fetchPage(
   // 文件数据集 / 抽取快照：物化行 → 排序 → 切片
   // ==========================================================================
   const extract =
-    ds.type !== 'file'
-      ? await prisma.datasetExtract.findUnique({ where: { datasetId: id } })
-      : null
+    ds.type !== 'file' ? await prisma.datasetExtract.findUnique({ where: { datasetId: id } }) : null
 
   if (ds.type === 'file' || extract) {
     let rawRows: unknown[] = []
@@ -279,10 +274,7 @@ export async function fetchPage(
     } else {
       const data = await prisma.datasetData.findUnique({ where: { datasetId: id } })
       if (!data) {
-        throw new BizException(
-          ErrorCode.DATASET_QUERY_FAILED,
-          '文件数据缺失, 请重新上传数据文件',
-        )
+        throw new BizException(ErrorCode.DATASET_QUERY_FAILED, '文件数据缺失, 请重新上传数据文件')
       }
       rawRows = Array.isArray(data.rows) ? (data.rows as unknown[]) : []
       const cols = Array.isArray(data.columns)
@@ -308,11 +300,7 @@ export async function fetchPage(
     // 联动/全局筛选使用展示名，作用在已应用字段配置的行上
     const filteredRows =
       opts.filters && opts.filters.length > 0
-        ? filterRowsByRules(
-            base.rows,
-            [{ subjectType: 'all', conditions: opts.filters }],
-            rowVars,
-          )
+        ? filterRowsByRules(base.rows, [{ subjectType: 'all', conditions: opts.filters }], rowVars)
         : base.rows
     const orderedRows =
       sort !== null ? sortRows(filteredRows, sort.display, direction) : filteredRows
@@ -372,12 +360,7 @@ export async function fetchPage(
   const cfg = await datasourceService.getDsConfigForQuery(ds.datasourceId)
 
   try {
-    const rawRows = await executeQuery(
-      cfg,
-      pageSql,
-      values.length > 0 ? values : undefined,
-      true,
-    )
+    const rawRows = await executeQuery(cfg, pageSql, values.length > 0 ? values : undefined, true)
     const hasMore = rawRows.length > limit
     const pageRawRows = hasMore ? rawRows.slice(0, limit) : rawRows
     const transformed = applyFieldConfig(pageRawRows, fieldDefs)

@@ -3,7 +3,11 @@
  */
 import { z } from 'zod'
 import { idParamSchema } from '../../middleware/validate'
-import { datasetQueryBodySchema, rowConditionSchema } from '../dataset/dataset.dto'
+import {
+  datasetQueryBodySchema,
+  datasetDistinctBodySchema,
+  rowConditionSchema,
+} from '../dataset/dataset.dto'
 
 export const createShareSchema = idParamSchema.extend({
   body: z.object({
@@ -66,6 +70,17 @@ export const publicDatasetPageSchema = z.object({
     })
     .optional()
     .default({}),
+})
+
+/** 公开数据集筛选候选值 (分享页/嵌入页筛选器使用) */
+export const publicDatasetDistinctSchema = z.object({
+  params: z.object({
+    token: z.string().min(1).max(64),
+    datasetId: z.coerce.number().int().positive(),
+  }),
+  body: datasetDistinctBodySchema.extend({
+    password: z.string().min(1).max(100).optional(),
+  }),
 })
 
 /** 公开数据集聚合查询 (分享页/嵌入页匿名调用) */

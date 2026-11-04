@@ -16,6 +16,7 @@ const PUBLIC_METHODS = [
   'query',
   'fetchPage',
   'batchQuery',
+  'distinctValues',
   'uploadFile',
   'replaceFileData',
   'getExtractInfo',

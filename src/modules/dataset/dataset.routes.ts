@@ -21,6 +21,7 @@ import {
   pageDatasetSchema,
   queryDatasetSchema,
   batchDatasetSchema,
+  datasetDistinctSchema,
   updateExtractRefreshSchema,
   validateCalcExpressionSchema,
   createRowPermissionSchema,
@@ -109,6 +110,24 @@ router.post(
   async (ctx) => {
     const body = ctx.request.body as { items: any[] }
     ctx.body = ResponseUtil.success(await datasetService.batchQuery(body.items))
+  },
+)
+
+/** POST /api/datasets/:id/distinct 筛选器候选值 (数据源侧 DISTINCT) */
+router.post(
+  '/:id/distinct',
+  requirePermission('dataset:view'),
+  validate(datasetDistinctSchema),
+  async (ctx) => {
+    const body = ctx.request.body as {
+      field: string
+      limit?: number
+      search?: string
+      params?: any
+    }
+    ctx.body = ResponseUtil.success(
+      await datasetService.distinctValues(Number(ctx.params.id), body),
+    )
   },
 )
 

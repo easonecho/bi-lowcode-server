@@ -7,7 +7,7 @@
 
 import { z } from 'zod'
 import { paginationSchema, idParamSchema } from '../../middleware/validate'
-import { MAX_QUERY_LIMIT } from './dataset-helpers'
+import { MAX_QUERY_LIMIT, DISTINCT_DEFAULT_LIMIT, DISTINCT_MAX_LIMIT } from './dataset-helpers'
 
 /** 参数定义 (参数化查询) */
 export const paramDefSchema = z.object({
@@ -261,6 +261,28 @@ export const queryDatasetSchema = idParamSchema.extend({
 })
 
 // ============================================================================
+// 筛选候选值 (POST /api/datasets/:id/distinct)
+// ============================================================================
+
+/** 筛选器候选值请求体 (公开分享路由会在此基础上追加 password) */
+export const datasetDistinctBodySchema = z.object({
+  field: z.string().min(1, '筛选字段不能为空').max(100),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(DISTINCT_MAX_LIMIT)
+    .optional()
+    .default(DISTINCT_DEFAULT_LIMIT),
+  search: z.string().max(100).optional(),
+  params: z.record(z.string(), z.any()).optional(),
+})
+
+export const datasetDistinctSchema = idParamSchema.extend({
+  body: datasetDistinctBodySchema,
+})
+
+// ============================================================================
 // 批量取数 (POST /api/datasets/batch-query)
 // ============================================================================
 
@@ -315,6 +337,7 @@ export type UpdateDatasetInput = z.infer<typeof updateDatasetSchema>['body']
 export type PreviewDatasetInput = z.infer<typeof previewDatasetSchema>['body']
 export type ParamDef = z.infer<typeof paramDefSchema>
 export type FieldDef = z.infer<typeof fieldDefSchema>
+export type DatasetDistinctInput = z.infer<typeof datasetDistinctSchema>['body']
 /** 批量取数请求体 / 单项类型 */
 export type BatchDatasetInput = z.infer<typeof batchDatasetSchema>['body']
 export type BatchDatasetItem = BatchDatasetInput['items'][number]

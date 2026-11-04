@@ -16,6 +16,7 @@ import {
   createShareSchema,
   publicDatasetExecuteSchema,
   publicDatasetPageSchema,
+  publicDatasetDistinctSchema,
   publicDatasetQuerySchema,
   publicShareSchema,
   verifyShareSchema,
@@ -174,6 +175,35 @@ router.post(
             filters: body?.filters,
             withTotal: body?.withTotal,
           },
+        ),
+      )
+    } catch (e) {
+      logPasswordFailure(ctx, e)
+      throw e
+    }
+  },
+)
+
+/** 公开数据集筛选候选值 (分享页/嵌入页筛选器使用, 匿名) */
+router.post(
+  '/api/public/dashboards/:token/datasets/:datasetId/distinct',
+  publicNoStore,
+  shareRateLimit,
+  validate(publicDatasetDistinctSchema),
+  async (ctx) => {
+    const body = ctx.request.body as {
+      password?: string
+      field: string
+      limit?: number
+      search?: string
+      params?: Record<string, any>
+    }
+    try {
+      ctx.body = ResponseUtil.success(
+        await shareService.distinctPublicDataset(
+          ctx.params.token as string,
+          Number(ctx.params.datasetId),
+          body,
         ),
       )
     } catch (e) {

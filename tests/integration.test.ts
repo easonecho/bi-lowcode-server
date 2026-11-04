@@ -177,5 +177,25 @@ describe.skipIf(!dbAvailable)('后端集成测试', () => {
         })),
       })
     expect(tooMany.status).toBe(400)
+
+    // 筛选候选值: 空字段被 DTO 拦截
+    const badDistinct = await api()
+      .post('/api/datasets/999999/distinct')
+      .set(auth(token))
+      .send({ field: '' })
+    expect(badDistinct.status).toBe(400)
+
+    // 数据集不存在/越权 -> 404, 不返回候选值
+    const missingDistinct = await api()
+      .post('/api/datasets/999999/distinct')
+      .set(auth(token))
+      .send({ field: 'region', limit: 20 })
+    expect(missingDistinct.status).toBe(404)
+
+    // 公开分享 token 无效 -> 404
+    const publicMissing = await api()
+      .post('/api/public/dashboards/dash_invalid_token/datasets/1/distinct')
+      .send({ field: 'region' })
+    expect(publicMissing.status).toBe(404)
   })
 })

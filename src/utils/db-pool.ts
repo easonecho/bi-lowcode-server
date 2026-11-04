@@ -406,8 +406,24 @@ export async function executeQuery<T = any>(
   }
 
   const entry = acquireAdapterEntry(ds)
+  const startedAt = Date.now()
   try {
-    return await entry.adapter.query<T>(sql, values as any[] | undefined)
+    const rows = await entry.adapter.query<T>(sql, values as any[] | undefined)
+    const durationMs = Date.now() - startedAt
+    if (config.slowQueryMs > 0 && durationMs >= config.slowQueryMs) {
+      logger.warn(
+        {
+          module: 'db-pool',
+          datasourceId: ds.id,
+          type: ds.type,
+          durationMs,
+          rowCount: Array.isArray(rows) ? rows.length : undefined,
+          sql: sql.replace(/\s+/g, ' ').slice(0, 300),
+        },
+        '外部数据源慢查询',
+      )
+    }
+    return rows
   } catch (err: any) {
     if (ds.type === 'mysql' && MysqlAdapter.isConnectionError(err)) {
       releasePool(ds.id)

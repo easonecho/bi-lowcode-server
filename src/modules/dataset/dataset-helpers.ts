@@ -213,6 +213,11 @@ export const DEFAULT_QUERY_LIMIT = 5000
 /** 单次查询硬上限：DTO、缓存 key、SQL LIMIT 统一使用该值 */
 export const MAX_QUERY_LIMIT = 10000
 
+/** 筛选器候选值默认返回数量 */
+export const DISTINCT_DEFAULT_LIMIT = 200
+/** 筛选器候选值单次硬上限 (避免筛选器下拉变成全表扫描) */
+export const DISTINCT_MAX_LIMIT = 500
+
 export function sanitizeLimit(limit: unknown): number | null {
   if (limit === undefined || limit === null) return null
   const n = typeof limit === 'number' ? limit : parseInt(String(limit), 10)
@@ -248,12 +253,7 @@ export function applyLimitToSql(sql: string, limit: number): string {
  * - 未指定排序且原 SQL 无 LIMIT 时直接追加，保留原 SQL 的 ORDER BY 语义
  * - limit/offset 均为已校验整数，直接拼接字面量，不引入额外占位符
  */
-export function buildPageSql(
-  sql: string,
-  limit: number,
-  offset: number,
-  orderBy?: string,
-): string {
+export function buildPageSql(sql: string, limit: number, offset: number, orderBy?: string): string {
   const body = sql.trim().replace(/;+\s*$/, '')
   const safeLimit = Math.max(1, Math.floor(limit))
   const safeOffset = Math.max(0, Math.floor(offset))

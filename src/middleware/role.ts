@@ -2,32 +2,57 @@
  * ============================================================================
  * BI 低代码平台 - RBAC 权限控制中间件
  * ============================================================================
- * 参考 jvs-gateway 的 AuthorizationManager
- * 基于 ctx.state.user.roleId 做角色/权限校验
+ * 权限判断以角色编码 + 权限码为准, 不再硬编码 roleId=1 作为超级管理员:
+ *   - requireAdmin: 任意启用角色 code=ADMIN 即视为管理员
+ *   - requirePermission: 合并用户全部角色的权限码后判断, '*' 代表全部权限
  *
  * 用法:
- *   router.get('/users', requireRole(1), userController.list)  // 仅管理员
+ *   router.get('/users', requireAdmin, userController.list)
  *   router.delete('/users/:id', requirePermission('user:delete'), ...)
  * ============================================================================
  */
 
 import { Context, Next } from 'koa'
 import { BizException } from '../utils/biz-error'
-import { getRolePermissions } from '../utils/role-cache'
+import { getRoleInfo, type RoleInfo } from '../utils/role-cache'
 
-/** 角色ID: 1=管理员, 2=普通用户 */
+/** 管理员角色编码 (种子数据固定为 ADMIN, 不再依赖自增 ID) */
+export const ADMIN_ROLE_CODE = 'ADMIN'
+
+/** 兼容旧代码的角色 ID 常量 (新代码请使用 ADMIN_ROLE_CODE / 权限码) */
 export const RoleId = {
   ADMIN: 1,
   USER: 2,
 } as const
 
+type UserLike = {
+  userId: number
+  roleId: number
+  roleIds?: number[]
+}
+
+/** 读取用户全部角色信息 (JWT 中的 roleIds 已包含主角色, 这里再做去重兜底) */
+async function loadUserRoles(user: UserLike): Promise<RoleInfo[]> {
+  const ids = Array.from(
+    new Set([user.roleId, ...(Array.isArray(user.roleIds) ? user.roleIds : [])].filter(Boolean)),
+  )
+  return Promise.all(ids.map((id) => getRoleInfo(id)))
+}
+
+/** 管理员判定: 任一启用角色 code=ADMIN 或拥有通配权限 '*' */
+function isAdmin(roles: RoleInfo[]): boolean {
+  return roles.some(
+    (r) => !r.deleted && (r.code === ADMIN_ROLE_CODE || r.permissions.includes('*')),
+  )
+}
+
 /**
- * 角色校验中间件: 仅允许指定角色访问
+ * 角色校验中间件: 仅允许指定角色ID访问 (保留给按数值角色ID配置的旧接口)
  * @param roles 允许的角色ID列表
  */
 export function requireRole(...roles: number[]) {
   return async (ctx: Context, next: Next): Promise<void> => {
-    const user = ctx.state?.user
+    const user = ctx.state?.user as UserLike | undefined
     if (!user) {
       throw BizException.unauthorized()
     }
@@ -41,32 +66,43 @@ export function requireRole(...roles: number[]) {
 }
 
 /**
- * 仅管理员可访问
+ * 仅管理员可访问 (按角色编码判定, 避免 roleId=1 硬编码在自定义角色体系中失效)
  */
-export const requireAdmin = requireRole(RoleId.ADMIN)
+export async function requireAdmin(ctx: Context, next: Next): Promise<void> {
+  const user = ctx.state?.user as UserLike | undefined
+  if (!user) {
+    throw BizException.unauthorized()
+  }
+
+  const roles = await loadUserRoles(user)
+  if (!isAdmin(roles)) {
+    throw BizException.forbidden('仅管理员可访问')
+  }
+
+  await next()
+}
 
 /**
  * 权限校验中间件: 基于 Role.permissions 字段
  * 权限格式: 'module:action', 如 'user:delete', 'datasource:create'
  * 通配符: '*' 表示所有权限
+ * 多角色: 用户任一启用角色拥有目标权限即放行
  */
 export function requirePermission(permission: string) {
   return async (ctx: Context, next: Next): Promise<void> => {
-    const user = ctx.state?.user
+    const user = ctx.state?.user as UserLike | undefined
     if (!user) {
       throw BizException.unauthorized()
     }
 
-    // 管理员直接放行
-    if (user.roleId === RoleId.ADMIN) {
-      await next()
-      return
+    // 查询角色权限 (60s 进程内缓存, 权限变更时主动失效)
+    const roles = await loadUserRoles(user)
+    const active = roles.filter((r) => !r.deleted)
+    if (active.length === 0) {
+      throw BizException.forbidden('账号所属角色已被禁用，请联系管理员')
     }
 
-    // 查询角色权限 (60s 进程内缓存, 权限变更时主动失效)
-    const permissions = await getRolePermissions(user.roleId)
-
-    if (!permissions.includes('*') && !permissions.includes(permission)) {
+    if (!active.some((r) => r.permissions.includes('*') || r.permissions.includes(permission))) {
       throw BizException.forbidden(`缺少权限: ${permission}`)
     }
 
@@ -80,13 +116,14 @@ export function requirePermission(permission: string) {
  */
 export function requireOwner(getResourceOwnerId: (ctx: Context) => Promise<number>) {
   return async (ctx: Context, next: Next): Promise<void> => {
-    const user = ctx.state?.user
+    const user = ctx.state?.user as UserLike | undefined
     if (!user) {
       throw BizException.unauthorized()
     }
 
-    // 管理员可操作所有资源
-    if (user.roleId === RoleId.ADMIN) {
+    // 管理员/通配权限角色可操作所有资源
+    const roles = await loadUserRoles(user)
+    if (isAdmin(roles)) {
       await next()
       return
     }

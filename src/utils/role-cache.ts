@@ -18,6 +18,8 @@ export interface RoleInfo {
   permissions: string[]
   /** 数据范围类型 (all/self/dept/... 由 Role.dsType 决定) */
   dsType: string
+  /** 角色编码 (ADMIN/USER/...), 用于替代硬编码 roleId=1 的超管判定 */
+  code: string
   /** 角色是否已删除 (fail-closed) */
   deleted: boolean
 }
@@ -53,15 +55,16 @@ export async function getRoleInfo(roleId: number): Promise<RoleInfo> {
 
   const role = await prisma.role.findUnique({
     where: { id: roleId },
-    select: { permissions: true, dsType: true, deleted: true },
+    select: { permissions: true, dsType: true, code: true, deleted: true },
   })
   const info: RoleInfo = role
     ? {
         permissions: normalizePermissions(role.permissions),
         dsType: role.dsType || 'self',
+        code: role.code || '',
         deleted: Boolean(role.deleted),
       }
-    : { permissions: [], dsType: 'self', deleted: true }
+    : { permissions: [], dsType: 'self', code: '', deleted: true }
 
   cache.set(roleId, { info, expiresAt: Date.now() + config.rolePermissionTtlMs })
   return info

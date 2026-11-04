@@ -111,6 +111,12 @@ export const config = {
 
   // 外部数据源 Adapter/连接池缓存上限 (超出按 LRU 释放)
   dbPoolMaxPools: Math.max(1, parseInt(optional('DB_POOL_MAX_POOLS', '20'), 10) || 20),
+
+  // 外部数据源慢查询阈值 (毫秒), 超过后记录 warn 日志便于定位慢 SQL; 0=关闭
+  slowQueryMs: (() => {
+    const n = parseInt(optional('SLOW_QUERY_MS', '500'), 10)
+    return Number.isFinite(n) ? Math.max(0, n) : 500
+  })(),
 }
 
 export type Config = typeof config

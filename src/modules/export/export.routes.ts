@@ -5,14 +5,14 @@ import Router from '@koa/router'
 import { validate } from '../../middleware/validate'
 import { requirePermission } from '../../middleware/role'
 import { exportDatasetSchema, exportChartSchema } from './export.dto'
-import { exportService, type ExportResult } from './export.service'
+import { exportService, type ExportStreamResult } from './export.service'
 import logger from '../../utils/logger'
 import { recordExportFailure } from '../../utils/metrics'
 import type { Context } from 'koa'
 
 const router = new Router({ prefix: '/api/export' })
 
-function setDownloadHeaders(ctx: Context, r: ExportResult) {
+function setDownloadHeaders(ctx: Context, r: ExportStreamResult) {
   ctx.set('Content-Type', r.contentType)
   ctx.set(
     'Content-Disposition',
@@ -21,8 +21,10 @@ function setDownloadHeaders(ctx: Context, r: ExportResult) {
   // 导出上限提示: 前端读取响应头后提示用户「已截断, 请缩小筛选范围」
   ctx.set('X-Export-Row-Count', String(r.rowCount))
   ctx.set('X-Export-Truncated', r.truncated ? '1' : '0')
-  ctx.set('Content-Length', Buffer.byteLength(r.body).toString())
-  ctx.body = r.body
+  ctx.set('X-Export-Limit', String(r.limit))
+  ctx.set('Cache-Control', 'no-store')
+  // 流式响应不设置 Content-Length, 由 Koa 直接管道输出, 避免整份文件驻留内存
+  ctx.body = r.stream
 }
 
 /**
@@ -66,7 +68,7 @@ router.post(
   validate(exportDatasetSchema),
   withExportTracking('dataset', 'csv', async (ctx) => {
     const body = (ctx.request.body || {}) as any
-    const r = await exportService.exportDataset(ctx.params.id as any, 'csv', {
+    const r = await exportService.streamDatasetExport(ctx.params.id as any, 'csv', {
       limit: body.limit,
       filename: body.filename,
     })
@@ -81,7 +83,7 @@ router.post(
   validate(exportDatasetSchema),
   withExportTracking('dataset', 'json', async (ctx) => {
     const body = (ctx.request.body || {}) as any
-    const r = await exportService.exportDataset(ctx.params.id as any, 'json', {
+    const r = await exportService.streamDatasetExport(ctx.params.id as any, 'json', {
       limit: body.limit,
       filename: body.filename,
     })
@@ -96,7 +98,7 @@ router.post(
   validate(exportDatasetSchema),
   withExportTracking('dataset', 'xlsx', async (ctx) => {
     const body = (ctx.request.body || {}) as any
-    const r = await exportService.exportDataset(ctx.params.id as any, 'xlsx', {
+    const r = await exportService.streamDatasetExport(ctx.params.id as any, 'xlsx', {
       limit: body.limit,
       filename: body.filename,
     })
@@ -111,7 +113,7 @@ router.post(
   validate(exportChartSchema),
   withExportTracking('chart', 'csv', async (ctx) => {
     const body = (ctx.request.body || {}) as any
-    const r = await exportService.exportChart(ctx.params.id as any, 'csv', {
+    const r = await exportService.streamChartExport(ctx.params.id as any, 'csv', {
       limit: body.limit,
       filename: body.filename,
     })
@@ -126,7 +128,7 @@ router.post(
   validate(exportChartSchema),
   withExportTracking('chart', 'json', async (ctx) => {
     const body = (ctx.request.body || {}) as any
-    const r = await exportService.exportChart(ctx.params.id as any, 'json', {
+    const r = await exportService.streamChartExport(ctx.params.id as any, 'json', {
       limit: body.limit,
       filename: body.filename,
     })
@@ -141,7 +143,7 @@ router.post(
   validate(exportChartSchema),
   withExportTracking('chart', 'xlsx', async (ctx) => {
     const body = (ctx.request.body || {}) as any
-    const r = await exportService.exportChart(ctx.params.id as any, 'xlsx', {
+    const r = await exportService.streamChartExport(ctx.params.id as any, 'xlsx', {
       limit: body.limit,
       filename: body.filename,
     })

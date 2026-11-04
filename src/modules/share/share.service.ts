@@ -247,6 +247,37 @@ export async function pagePublicDataset(
 }
 
 /**
+ * 公开数据集筛选候选值 (匿名访问)
+ * 与 executePublicDataset 共用「layout 白名单 + 创建者 RLS/列权限」约束。
+ */
+export async function distinctPublicDataset(
+  token: string,
+  datasetId: number,
+  opts: {
+    password?: string
+    field: string
+    limit?: number
+    search?: string
+    params?: Record<string, any>
+  },
+) {
+  const d = await loadSharedDashboard(token, opts.password)
+  if (!collectLayoutDatasetIds(d.layout).has(datasetId)) {
+    throw BizException.notFound(ErrorCode.DATASET_NOT_FOUND)
+  }
+
+  const context = await buildShareContext(d)
+  return runWithContext(context, () =>
+    datasetService.distinctValues(datasetId, {
+      field: opts.field,
+      limit: opts.limit,
+      search: opts.search,
+      params: opts.params,
+    }),
+  )
+}
+
+/**
  * 公开数据集聚合查询 (分享页/嵌入页图表使用, 与 executePublicDataset 同一套安全约束)
  */
 export async function queryPublicDataset(
@@ -270,5 +301,6 @@ export const shareService = {
   getPublicDashboard,
   executePublicDataset,
   pagePublicDataset,
+  distinctPublicDataset,
   queryPublicDataset,
 }
