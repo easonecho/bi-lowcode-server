@@ -11,6 +11,15 @@ import logger from '../../utils/logger'
 import { CreateChartInput, UpdateChartInput } from './chart.dto'
 import { getTenantId, ensureTenantScope } from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
+import { signUploadUrlsDeep } from '../../utils/upload-url'
+
+/** 对图表输出中的 config 做上传地址签名 (只影响响应, 不写回数据库) */
+function signChartAssets<T>(c: T): T {
+  if (!c || typeof c !== 'object') return c
+  const target = c as Record<string, unknown>
+  if ('config' in target) target.config = signUploadUrlsDeep(target.config)
+  return c
+}
 
 const commonInclude = {
   dataset: { select: { id: true, name: true } },
@@ -36,7 +45,7 @@ export async function list(q: {
   where.tenantId = getTenantId()
   Object.assign(where, await buildDataScopeWhere())
 
-  return paginate(prisma.chart as any, {
+  const result = await paginate(prisma.chart as any, {
     where,
     include: commonInclude,
     orderBy: { createdAt: 'desc' },
@@ -45,6 +54,8 @@ export async function list(q: {
     skip,
     take,
   })
+  result.list = result.list.map(signChartAssets)
+  return result
 }
 
 export async function getById(id: number) {
@@ -53,23 +64,25 @@ export async function getById(id: number) {
   if (c.deleted) throw BizException.notFound(ErrorCode.CHART_NOT_FOUND)
   ensureTenantScope(c)
   await ensureDataScope(c)
-  return c
+  return signChartAssets(c)
 }
 
 export async function create(input: CreateChartInput, creatorId: number) {
-  return prisma.chart.create({
+  const c = await prisma.chart.create({
     data: { ...input, creatorId, createBy: 'system', tenantId: getTenantId() } as any,
     include: commonInclude,
   })
+  return signChartAssets(c)
 }
 
 export async function update(id: number, input: UpdateChartInput) {
   await getById(id)
-  return prisma.chart.update({
+  const c = await prisma.chart.update({
     where: { id },
     data: { ...input, updateBy: 'system' } as any,
     include: commonInclude,
   })
+  return signChartAssets(c)
 }
 
 export async function remove(id: number) {

@@ -16,7 +16,18 @@ import { prismaTransaction } from '../../utils/base-service'
 import { getTenantId, ensureTenantScope } from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
 import logger from '../../utils/logger'
+import { signUploadUrl, signUploadUrlsDeep } from '../../utils/upload-url'
 import type { CreateVersionInput } from './dashboard-version.dto'
+
+/** 对版本快照 / 看板输出中的上传地址签名 (只影响响应, 不写回数据库) */
+function signVersionAssets<T>(v: T): T {
+  if (!v || typeof v !== 'object') return v
+  const target = v as Record<string, unknown>
+  if ('snapshot' in target) target.snapshot = signUploadUrlsDeep(target.snapshot)
+  if ('layout' in target) target.layout = signUploadUrlsDeep(target.layout)
+  if (typeof target.thumbnail === 'string') target.thumbnail = signUploadUrl(target.thumbnail)
+  return v
+}
 
 /** 列表返回字段 (不返回 snapshot, 避免大字段拖慢列表) */
 const versionListSelect = {
@@ -110,7 +121,7 @@ export async function listVersions(
 /** 版本详情 (含完整快照) */
 export async function getVersion(dashboardId: number, versionId: number) {
   await getDashboardOrThrow(dashboardId)
-  return getVersionOrThrow(dashboardId, versionId)
+  return signVersionAssets(await getVersionOrThrow(dashboardId, versionId))
 }
 
 /**
@@ -145,7 +156,7 @@ export async function createVersion(
     })
   })
   logger.info({ dashboardId, versionNo: version.versionNo }, '保存看板版本')
-  return version
+  return signVersionAssets(version)
 }
 
 /**
@@ -198,7 +209,7 @@ export async function restoreVersion(dashboardId: number, versionId: number, cre
     { dashboardId, versionNo: version.versionNo, backupVersionNo: result.backupVersionNo },
     '恢复看板版本',
   )
-  return result
+  return { ...result, dashboard: signVersionAssets(result.dashboard) }
 }
 
 /** 删除版本 (逻辑删除, 保留快照数据便于追溯) */

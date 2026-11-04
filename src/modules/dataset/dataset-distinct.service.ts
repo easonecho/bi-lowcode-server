@@ -14,7 +14,7 @@ import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
 import { executeQuery } from '../../utils/db-pool'
 import logger from '../../utils/logger'
-import { getTenantId, getRequestContext } from '../../utils/request-context'
+import { getTenantId, getRequestContext, getUserCacheSuffix } from '../../utils/request-context'
 import { buildSqlWhereFromRules } from '../../utils/row-permission'
 import { expandDeniedFields } from '../../utils/column-permission'
 import { assertIdentifier, quoteIdentifier } from '../../utils/aggregate'
@@ -154,7 +154,7 @@ export function normalizeDistinctValues(
 async function distinctFromMaterialized(args: {
   datasetId: number
   tenantId: number
-  userId: number
+  cacheUser: string
   params: ParamValues
   fieldDefs: FieldDef[] | undefined
   displayField: string
@@ -188,7 +188,7 @@ async function distinctFromMaterialized(args: {
   const base = await loadMaterializedBase({
     datasetId: args.datasetId,
     tenantId: args.tenantId,
-    cacheUserId: args.userId,
+    cacheUser: args.cacheUser,
     params: args.params,
     fieldDefs: args.fieldDefs,
     rowRules: args.rowRules,
@@ -291,6 +291,7 @@ export async function distinctValues(
   const ctx = getRequestContext()
   const userId = ctx?.userId ?? 0
   const roleIds = ctx?.roleIds && ctx.roleIds.length > 0 ? ctx.roleIds : [ctx?.roleId ?? 0]
+  const cacheUser = getUserCacheSuffix()
   const params = opts.params ?? {}
   const limit = clampDistinctLimit(opts.limit)
   const search = String(opts.search ?? '')
@@ -330,7 +331,7 @@ export async function distinctValues(
       return distinctFromMaterialized({
         datasetId,
         tenantId,
-        userId,
+        cacheUser,
         params,
         fieldDefs,
         displayField: field.display,

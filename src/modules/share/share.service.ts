@@ -8,6 +8,7 @@ import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
 import { ensureTenantScope, runWithContext } from '../../utils/request-context'
 import { ensureDataScope } from '../../utils/data-scope'
+import { signUploadUrlsDeep } from '../../utils/upload-url'
 import { datasetService } from '../dataset/dataset.service'
 import { trackDashboardView } from '../usage/usage.service'
 import type { AggregateSpec } from '../../utils/aggregate'
@@ -155,13 +156,13 @@ export async function getPublicDashboard(token: string, password?: string) {
     id: d.id,
     name: d.name,
     description: d.description,
-    layout: d.layout,
+    layout: signUploadUrlsDeep(d.layout),
     isPasswordProtected: !!d.sharePassword,
     charts: d.charts.map((c) => ({
       id: c.id,
       name: c.name,
       type: c.type,
-      config: c.config,
+      config: signUploadUrlsDeep(c.config),
       position: c.position,
       datasetId: c.datasetId,
     })),

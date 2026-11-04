@@ -11,12 +11,27 @@ import { prisma } from '../../config/prisma'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
 import { getTenantId, ensureTenantScope } from '../../utils/request-context'
+import { signUploadUrl, signUploadUrlsDeep } from '../../utils/upload-url'
 import type {
   CreateDashboardTemplateInput,
   UpdateDashboardTemplateInput,
   SaveAsTemplateInput,
   ApplyTemplateInput,
 } from './dashboard-template.dto'
+
+/**
+ * 对模板输出中的 layout / thumbnail 做上传地址签名
+ * - 只影响响应, 不写回数据库
+ */
+function signTemplateAssets<T>(t: T): T {
+  if (!t || typeof t !== 'object') return t
+  const target = t as Record<string, unknown>
+  target.layout = signUploadUrlsDeep(target.layout)
+  if (typeof target.thumbnail === 'string') {
+    target.thumbnail = signUploadUrl(target.thumbnail)
+  }
+  return t
+}
 
 /**
  * 查询模板列表
@@ -27,7 +42,7 @@ export async function list(category?: string, isSystem?: boolean) {
   const where: any = { deleted: false, tenantId: getTenantId() }
   if (category) where.category = category
   if (isSystem !== undefined) where.isSystem = isSystem
-  return prisma.dashboardTemplate.findMany({
+  const rows = await prisma.dashboardTemplate.findMany({
     where,
     // 🔑 列表只需卡片摘要字段：排除整份 layout JSON（模板预览/应用时走详情接口）
     select: {
@@ -46,9 +61,11 @@ export async function list(category?: string, isSystem?: boolean) {
     },
     orderBy: { createdAt: 'desc' },
   })
+  return rows.map(signTemplateAssets)
 }
 
-export async function getById(id: number) {
+/** 读取模板详情并做租户校验 (返回未签名数据, 供内部复用) */
+async function loadTemplate(id: number) {
   const t = await prisma.dashboardTemplate.findUnique({
     where: { id },
     include: { creator: { select: { id: true, username: true, nickname: true } } },
@@ -58,23 +75,29 @@ export async function getById(id: number) {
   return t
 }
 
+export async function getById(id: number) {
+  return signTemplateAssets(await loadTemplate(id))
+}
+
 export async function create(input: CreateDashboardTemplateInput, creatorId: number) {
   const tenantId = getTenantId()
   await ensureUniqueName(input.name, tenantId)
-  return prisma.dashboardTemplate.create({
+  const t = await prisma.dashboardTemplate.create({
     data: { ...input, creatorId, createBy: 'system', tenantId } as any,
   })
+  return signTemplateAssets(t)
 }
 
 export async function update(id: number, input: UpdateDashboardTemplateInput) {
-  const t = await getById(id)
+  const t = await loadTemplate(id)
   // 🔒 预置模板禁止修改 (保护系统原始数据)，但允许更新缩略图快照
   if (t.isSystem) {
     if (input.thumbnail !== undefined) {
-      return prisma.dashboardTemplate.update({
+      const updated = await prisma.dashboardTemplate.update({
         where: { id },
         data: { thumbnail: input.thumbnail, updateBy: 'system' } as any,
       })
+      return signTemplateAssets(updated)
     }
     throw new BizException(ErrorCode.DASHBOARD_TEMPLATE_IS_SYSTEM, '系统预置模板不可修改')
   }
@@ -85,14 +108,15 @@ export async function update(id: number, input: UpdateDashboardTemplateInput) {
     })
     if (exists) throw new BizException(ErrorCode.DASHBOARD_TEMPLATE_NAME_EXISTS, '模板名称已存在')
   }
-  return prisma.dashboardTemplate.update({
+  const updated = await prisma.dashboardTemplate.update({
     where: { id },
     data: { ...input, updateBy: 'system' } as any,
   })
+  return signTemplateAssets(updated)
 }
 
 export async function remove(id: number) {
-  const t = await getById(id)
+  const t = await loadTemplate(id)
   // 🔒 预置模板禁止删除 (保护系统原始数据)
   if (t.isSystem) {
     throw new BizException(ErrorCode.DASHBOARD_TEMPLATE_IS_SYSTEM, '系统预置模板不可删除')
@@ -116,20 +140,22 @@ export async function saveAsTemplate(
   const tenantId = getTenantId()
   await ensureUniqueName(input.name, tenantId)
 
-  return prisma.dashboardTemplate.create({
-    data: {
-      name: input.name,
-      description: input.description,
-      layout: d.layout ? JSON.parse(JSON.stringify(d.layout)) : undefined,
-      thumbnail: input.thumbnail,
-      category: input.category,
-      isPublic: input.isPublic ?? true,
-      isSystem: false, // 🔑 saveAsTemplate 始终生成用户模板
-      creatorId,
-      createBy: 'system',
-      tenantId,
-    } as any,
-  })
+  return signTemplateAssets(
+    await prisma.dashboardTemplate.create({
+      data: {
+        name: input.name,
+        description: input.description,
+        layout: d.layout ? JSON.parse(JSON.stringify(d.layout)) : undefined,
+        thumbnail: input.thumbnail,
+        category: input.category,
+        isPublic: input.isPublic ?? true,
+        isSystem: false, // 🔑 saveAsTemplate 始终生成用户模板
+        creatorId,
+        createBy: 'system',
+        tenantId,
+      } as any,
+    }),
+  )
 }
 
 /**
@@ -143,9 +169,9 @@ export async function applyTemplate(
   input: ApplyTemplateInput,
   creatorId: number,
 ) {
-  const tpl = await getById(templateId)
+  const tpl = await loadTemplate(templateId)
   const tenantId = getTenantId()
-  return prisma.dashboard.create({
+  const d = await prisma.dashboard.create({
     data: {
       name: input.name,
       description: input.description,
@@ -157,6 +183,7 @@ export async function applyTemplate(
       tenantId,
     } as any,
   })
+  return signTemplateAssets(d)
 }
 
 async function ensureUniqueName(name: string, tenantId: number) {

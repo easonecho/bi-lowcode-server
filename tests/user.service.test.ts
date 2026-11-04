@@ -8,12 +8,36 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const findFirst = vi.fn()
 const update = vi.fn()
+const userRoleUpsert = vi.fn()
+const userRoleDeleteMany = vi.fn()
+
+interface TxMock {
+  user: { update: (...args: unknown[]) => unknown }
+  userRole: {
+    deleteMany: (...args: unknown[]) => unknown
+    upsert: (...args: unknown[]) => unknown
+  }
+}
+
+const transaction = vi.fn((fn: (tx: TxMock) => Promise<unknown>) =>
+  fn({
+    user: { update: (...args: unknown[]) => update(...args) },
+    userRole: {
+      deleteMany: (...args: unknown[]) => userRoleDeleteMany(...args),
+      upsert: (...args: unknown[]) => userRoleUpsert(...args),
+    },
+  }),
+)
 
 vi.mock('../src/config/prisma', () => ({
   prisma: {
+    $transaction: (fn: (tx: TxMock) => Promise<unknown>) => transaction(fn),
     user: {
       findFirst: (...args: unknown[]) => findFirst(...args),
       update: (...args: unknown[]) => update(...args),
+    },
+    userRole: {
+      upsert: (...args: unknown[]) => userRoleUpsert(...args),
     },
   },
 }))
@@ -21,6 +45,7 @@ vi.mock('../src/config/prisma', () => ({
 const { userService, resetPassword } = await import('../src/modules/user/user.service')
 const { ErrorCode } = await import('../src/constants/error-code')
 const { runWithContext } = await import('../src/utils/request-context')
+const { datasetQueryCache, setDatasetCache } = await import('../src/utils/cache')
 
 const baseUser = { id: 7, username: 'zhangsan', password: 'old-hash', deleted: false, tenantId: 1 }
 const tenantCtx = { tenantId: 1, userId: 1, roleId: 1, dsType: 'all' }
@@ -67,5 +92,55 @@ describe('userService.resetPassword', () => {
 
   it('service 对象导出 resetPassword', () => {
     expect(typeof userService.resetPassword).toBe('function')
+  })
+})
+
+describe('userService.changeRole', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    findFirst.mockResolvedValue(baseUser)
+    update.mockImplementation(({ data }: { data: Record<string, unknown> }) =>
+      Promise.resolve({ ...baseUser, ...data }),
+    )
+    userRoleUpsert.mockResolvedValue({})
+    userRoleDeleteMany.mockResolvedValue({ count: 1 })
+  })
+
+  it('角色变更后清理该用户的数据集结果缓存', async () => {
+    const cacheKey = 'ds:1:10:100:u7:r2'
+    setDatasetCache(cacheKey, { columns: ['id'], rows: [{ id: 1 }], rowCount: 1 }, 60_000)
+
+    await runWithContext(tenantCtx, () => userService.changeRole(7, 3))
+
+    expect(datasetQueryCache.get(cacheKey)).toBeUndefined()
+    expect(userRoleUpsert).toHaveBeenCalled()
+  })
+
+  it('先移除旧 UserRole 再写入新角色, 避免旧角色继续生效', async () => {
+    await runWithContext(tenantCtx, () => userService.changeRole(7, 3))
+
+    expect(userRoleDeleteMany).toHaveBeenCalledWith({
+      where: { userId: 7, roleId: { not: 3 } },
+    })
+    expect(userRoleUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId_roleId: { userId: 7, roleId: 3 } },
+      }),
+    )
+  })
+
+  it('编辑用户时变更角色同样清理旧 UserRole', async () => {
+    await runWithContext(tenantCtx, () =>
+      userService.update(7, { nickname: '新昵称', roleId: 3 }),
+    )
+
+    expect(userRoleDeleteMany).toHaveBeenCalledWith({
+      where: { userId: 7, roleId: { not: 3 } },
+    })
+    expect(userRoleUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId_roleId: { userId: 7, roleId: 3 } },
+      }),
+    )
   })
 })

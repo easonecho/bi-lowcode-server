@@ -81,6 +81,20 @@ export function invalidateDatasourceMetadata(tenantId: number, datasourceId: num
   return count
 }
 
+/**
+ * 用户角色/权限变更后调用: 清理该用户的行级/列级/distinct 权限元数据缓存。
+ * 元数据 key 形如 meta:ds:<tenant>:<dataset>:rls:<userId>:<roleIds>
+ */
+export function invalidateUserMetadata(tenantId: number, userId: number): number {
+  const prefix = `meta:ds:${tenantId}:`
+  const markers = [`:rls:${userId}:`, `:cols:${userId}:`, `:distinct:${userId}:`]
+  const count = metadataCache.deleteByPredicate(
+    (key) => key.startsWith(prefix) && markers.some((marker) => key.includes(marker)),
+  )
+  if (count > 0) logger.debug({ tenantId, userId, count }, '用户权限元数据缓存已清理')
+  return count
+}
+
 /** 仅用于测试 */
 export function resetMetadataCacheForTest(): void {
   metadataCache.clear()

@@ -15,7 +15,7 @@ import { datasourceService } from '../datasource/datasource.service'
 import { prisma } from '../../config/prisma'
 import logger from '../../utils/logger'
 import type { FieldDef, ParamDef, PreviewDatasetInput } from './dataset.dto'
-import { getTenantId, getRequestContext } from '../../utils/request-context'
+import { getTenantId, getUserCacheSuffix } from '../../utils/request-context'
 import { loadDatasetMeta } from './dataset-metadata.service'
 import { buildSqlWhereFromRules, filterRowsByRules } from '../../utils/row-permission'
 import {
@@ -97,7 +97,8 @@ export async function execute(
     deniedFieldNames.size > 0
       ? expandDeniedFields([...deniedFieldNames], normalizeFieldDefs(ds.fields))
       : new Set<string>()
-  const cacheUserId = getRequestContext()?.userId ?? 0
+  // 缓存 key 追加用户 + 角色并集维度: 换角色后 key 变化, 避免命中旧权限数据
+  const cacheUser = getUserCacheSuffix()
 
   const tenantId = getTenantId()
 
@@ -112,7 +113,7 @@ export async function execute(
       // 🔑 快照本身已落库，但每次执行仍要解析整份 rows JSON 并重算 RLS/字段配置。
       //   这里缓存“已应用权限与字段配置”的结果，避免同一看板重复打开时重复解析。
       //   未开启 dataset 缓存时给 60s 短缓存；权限/抽取刷新会主动失效。
-      const cacheKey = `${buildDatasetCacheKey(tenantId, id, limit)}:u${cacheUserId}:extract`
+      const cacheKey = `${buildDatasetCacheKey(tenantId, id, limit)}:${cacheUser}:extract`
       const ttlMs = ds.cacheEnabled ? Math.max(0, ds.cacheTtl ?? 300) * 1000 : 60_000
       if (ttlMs > 0) {
         const cached = await getDatasetCache(cacheKey)
@@ -159,7 +160,7 @@ export async function execute(
   // 🔑 文件数据集 (type=file): 不走 SQL, 直接读 dataset_data 数据快照
   // ============================================================================
   if (ds.type === 'file') {
-    const cacheKey = `${buildDatasetCacheKey(tenantId, id, limit)}:u${cacheUserId}`
+    const cacheKey = `${buildDatasetCacheKey(tenantId, id, limit)}:${cacheUser}`
     if (ds.cacheEnabled) {
       const cached = await getDatasetCache(cacheKey)
       if (cached) {
@@ -212,8 +213,8 @@ export async function execute(
   const paramDefs = Array.isArray(ds.params) ? (ds.params as ParamDef[]) : []
   validateParams(paramValues, paramDefs)
 
-  // 缓存 key 包含参数值与用户 ID, 不同参数/不同用户走不同缓存
-  const cacheKey = `${buildDatasetCacheKey(tenantId, id, limit)}:u${cacheUserId}:${JSON.stringify(paramValues || {})}`
+  // 缓存 key 包含参数值与用户/角色维度, 不同参数/权限走不同缓存
+  const cacheKey = `${buildDatasetCacheKey(tenantId, id, limit)}:${cacheUser}:${JSON.stringify(paramValues || {})}`
 
   // 启用缓存且无动态参数 -> 尝试命中
   const hasDynamicParams =

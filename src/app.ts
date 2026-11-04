@@ -23,6 +23,7 @@ import { globalRateLimit } from './middleware/rate-limit'
 import { operationLogger } from './middleware/operation-logger'
 import { metricsMiddleware } from './middleware/metrics'
 import { swaggerMiddleware } from './middleware/swagger'
+import { verifyUploadSignature } from './utils/upload-url'
 
 // 导入路由模块
 import authRoutes from './modules/auth/auth.routes'
@@ -142,10 +143,29 @@ app.use(
 // 4.5 静态素材文件服务 (/uploads/ 前缀)
 const UPLOAD_DIR = path.resolve(process.cwd(), 'uploads')
 // 禁止直接内联渲染的可执行/结构化文本类型, 防止存储型 XSS
-const UPLOAD_BLOCKED_EXT = new Set(['.html', '.htm', '.xhtml', '.js', '.mjs', '.json', '.xml', '.swf'])
+const UPLOAD_BLOCKED_EXT = new Set([
+  '.html',
+  '.htm',
+  '.xhtml',
+  '.js',
+  '.mjs',
+  '.json',
+  '.xml',
+  '.swf',
+])
 // 图片/视频/PDF 内联展示, 其余类型强制下载
 const UPLOAD_INLINE_EXT = new Set([
-  '.svg', '.mp4', '.webm', '.mov', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.pdf',
+  '.svg',
+  '.mp4',
+  '.webm',
+  '.mov',
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.gif',
+  '.webp',
+  '.bmp',
+  '.pdf',
 ])
 // 🔑 根据扩展名推断 Content-Type, 否则 Koa 默认返回 octet-stream, 浏览器无法渲染 SVG/MP4
 const MIME_MAP: Record<string, string> = {
@@ -164,6 +184,15 @@ const MIME_MAP: Record<string, string> = {
 app.use(async (ctx, next) => {
   if (ctx.path.startsWith('/uploads/')) {
     const relativePath = ctx.path.slice('/uploads/'.length)
+    // 🔒 必须携带有效签名: /uploads/<path>?exp=<秒级时间戳>&sig=<HMAC>
+    const exp = typeof ctx.query.exp === 'string' ? ctx.query.exp : ''
+    const sig = typeof ctx.query.sig === 'string' ? ctx.query.sig : ''
+    if (!verifyUploadSignature(relativePath, exp, sig)) {
+      ctx.status = 403
+      ctx.set('Cache-Control', 'no-store')
+      ctx.body = { code: 403, message: '文件链接无效或已过期' }
+      return
+    }
     // 防止路径遍历攻击: path.resolve + path.relative, 而不是字符串前缀判断
     const filePath = path.resolve(UPLOAD_DIR, relativePath)
     const rel = path.relative(UPLOAD_DIR, filePath)
@@ -184,8 +213,8 @@ app.use(async (ctx, next) => {
           'Content-Disposition',
           `${UPLOAD_INLINE_EXT.has(ext) ? 'inline' : 'attachment'}; filename="${encodeURIComponent(path.basename(filePath))}"`,
         )
-        // 文件名包含随机 UUID, 可安全长缓存
-        ctx.set('Cache-Control', 'public, max-age=604800, immutable')
+        // 签名 URL 本身带过期时间, 浏览器只做短缓存, 过期后必须重新签名
+        ctx.set('Cache-Control', 'private, max-age=60')
         ctx.body = fs.createReadStream(filePath)
         return
       }

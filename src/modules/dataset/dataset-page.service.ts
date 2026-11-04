@@ -15,7 +15,7 @@ import { executeQuery } from '../../utils/db-pool'
 import { datasourceService } from '../datasource/datasource.service'
 import logger from '../../utils/logger'
 import type { FieldDef, ParamDef } from './dataset.dto'
-import { getTenantId, getRequestContext } from '../../utils/request-context'
+import { getTenantId, getUserCacheSuffix } from '../../utils/request-context'
 import {
   buildSqlWhereFromRules,
   filterRowsByRules,
@@ -159,7 +159,7 @@ export interface MaterializedBase {
 export async function loadMaterializedBase(args: {
   datasetId: number
   tenantId: number
-  cacheUserId: number
+  cacheUser: string
   params: ParamValues
   fieldDefs: FieldDef[] | undefined
   rowRules: Awaited<ReturnType<typeof rowPermissionService.loadEffectiveRowRules>>['rules']
@@ -169,7 +169,7 @@ export async function loadMaterializedBase(args: {
   rawRows: unknown[]
 }): Promise<MaterializedBase> {
   // 第三个参数是分页哨兵 (-1)，与 execute/query 的 limit key 区分
-  const cacheKey = `${buildDatasetCacheKey(args.tenantId, args.datasetId, -1)}:u${args.cacheUserId}:${JSON.stringify(args.params)}:base`
+  const cacheKey = `${buildDatasetCacheKey(args.tenantId, args.datasetId, -1)}:${args.cacheUser}:${JSON.stringify(args.params)}:base`
   const cached = await getDatasetCache(cacheKey)
   if (cached) {
     return {
@@ -243,7 +243,7 @@ export async function fetchPage(
   const ds = await loadDatasetMeta(id)
 
   const tenantId = getTenantId()
-  const cacheUserId = getRequestContext()?.userId ?? 0
+  const cacheUser = getUserCacheSuffix()
   const limit = clampPageSize(opts.limit)
   const offset = normalizePageOffset(opts.offset)
   const params = opts.params ?? {}
@@ -287,7 +287,7 @@ export async function fetchPage(
     const base = await loadMaterializedBase({
       datasetId: id,
       tenantId,
-      cacheUserId,
+      cacheUser,
       params,
       fieldDefs,
       rowRules,
@@ -375,7 +375,7 @@ export async function fetchPage(
 
     let total: number | undefined
     if (opts.withTotal) {
-      const countKey = `${buildDatasetCacheKey(tenantId, id, -1)}:u${cacheUserId}:${JSON.stringify(params)}:total`
+      const countKey = `${buildDatasetCacheKey(tenantId, id, -1)}:${cacheUser}:${JSON.stringify(params)}:total`
       total = await countSqlRows(cfg, scopedSql, values.length > 0 ? values : undefined, countKey)
     }
 

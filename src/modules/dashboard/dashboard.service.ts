@@ -12,6 +12,27 @@ import logger from '../../utils/logger'
 import { CreateDashboardInput, UpdateDashboardInput } from './dashboard.dto'
 import { getTenantId, ensureTenantScope } from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
+import { signUploadUrlsDeep } from '../../utils/upload-url'
+
+/**
+ * 对看板输出中的 layout 与图表 config 做上传地址签名
+ * - 只影响响应, 不写回数据库
+ */
+function signDashboardAssets<T>(d: T): T {
+  if (!d || typeof d !== 'object') return d
+  const target = d as Record<string, unknown>
+  target.layout = signUploadUrlsDeep(target.layout)
+  const charts = target.charts
+  if (Array.isArray(charts)) {
+    for (const c of charts) {
+      if (c && typeof c === 'object') {
+        const chart = c as Record<string, unknown>
+        chart.config = signUploadUrlsDeep(chart.config)
+      }
+    }
+  }
+  return d
+}
 
 const commonInclude = {
   creator: { select: { id: true, username: true, nickname: true } },
@@ -99,7 +120,8 @@ export async function list(q: {
   })
 }
 
-export async function getById(id: number) {
+/** 读取看板详情并做租户/数据范围校验 (返回未签名数据, 供内部复用) */
+async function loadDashboard(id: number) {
   const d = await prisma.dashboard.findUnique({ where: { id }, include: detailInclude })
   if (!d) throw BizException.notFound(ErrorCode.DASHBOARD_NOT_FOUND)
   if (d.deleted) throw BizException.notFound(ErrorCode.DASHBOARD_NOT_FOUND)
@@ -108,14 +130,19 @@ export async function getById(id: number) {
   return d
 }
 
+export async function getById(id: number) {
+  return signDashboardAssets(await loadDashboard(id))
+}
+
 export async function create(input: CreateDashboardInput, creatorId: number) {
-  return prisma.dashboard.create({
+  const d = await prisma.dashboard.create({
     data: { ...input, creatorId, createBy: 'system', tenantId: getTenantId() } as any,
   })
+  return signDashboardAssets(d)
 }
 
 export async function update(id: number, input: UpdateDashboardInput) {
-  await getById(id)
+  await loadDashboard(id)
   const { version, ...data } = input
   // 🔑 groupId 与 group 关系字段在 Prisma 类型上互斥，沿用原有的 any 断言
   const updateData = { ...data, updateBy: 'system', version: { increment: 1 } } as any
@@ -129,9 +156,9 @@ export async function update(id: number, input: UpdateDashboardInput) {
       // 版本不匹配（或记录已被删除）：409 让前端决定覆盖还是刷新
       throw new BizException(ErrorCode.DASHBOARD_VERSION_CONFLICT, undefined, 409)
     }
-    return prisma.dashboard.findUnique({ where: { id } })
+    return signDashboardAssets(await prisma.dashboard.findUnique({ where: { id } }))
   }
-  return prisma.dashboard.update({ where: { id }, data: updateData })
+  return signDashboardAssets(await prisma.dashboard.update({ where: { id }, data: updateData }))
 }
 
 /**
@@ -156,8 +183,8 @@ export async function remove(id: number) {
  * - layout 字段深拷贝, 避免共享引用
  */
 export async function copy(id: number, creatorId: number) {
-  const source = await getById(id)
-  return prisma.dashboard.create({
+  const source = await loadDashboard(id)
+  const d = await prisma.dashboard.create({
     data: {
       name: `${source.name}_副本`,
       description: source.description,
@@ -169,13 +196,14 @@ export async function copy(id: number, creatorId: number) {
       tenantId: getTenantId(),
     } as any,
   })
+  return signDashboardAssets(d)
 }
 
 /**
  * 收藏/取消收藏 (4.4 新增)
  */
 export async function toggleFavorite(dashboardId: number, userId: number) {
-  await getById(dashboardId) // ensures exists + scope
+  await loadDashboard(dashboardId) // ensures exists + scope
   const existing = await prisma.dashboardFavorite.findUnique({
     where: { userId_dashboardId: { userId, dashboardId } },
   })

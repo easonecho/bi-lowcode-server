@@ -11,13 +11,49 @@ import { getTenantId } from '../../utils/request-context'
 import logger from '../../utils/logger'
 import { prismaTransaction } from '../../utils/base-service'
 import { bumpAuthVersion } from '../../utils/auth-version'
+import { invalidateUserDatasetCache } from '../../utils/cache'
+import { invalidateUserMetadata } from '../../utils/metadata-cache'
+import { signUploadUrl } from '../../utils/upload-url'
 import { CreateUserInput, UpdateUserInput } from './user.dto'
 
-// 响应不含 password
+// 响应不含 password; 头像等上传资源转为签名 URL
 function toVO(u: any) {
   if (!u) return u
   const { password: _password, ...rest } = u
+  if (rest.avatar) rest.avatar = signUploadUrl(rest.avatar)
   return rest
+}
+
+/**
+ * 用户角色/状态变更后清理权限相关缓存:
+ * - 数据集结果缓存 (L1 + Redis L2)
+ * - 行级/列级/distinct 权限元数据缓存
+ * 令牌版本 bump 只让旧 token 失效, 这里确保换角色后不会命中旧权限的数据。
+ */
+function invalidateUserPermissionCaches(userId: number, tenantId: number): void {
+  invalidateUserDatasetCache(tenantId, userId)
+  invalidateUserMetadata(tenantId, userId)
+}
+
+/**
+ * 替换用户角色: 主角色与 user_roles 并集只保留新角色。
+ * 旧实现只 upsert 新角色, collectRoleIds 仍会把历史角色并集写进 JWT,
+ * 导致已收回的角色继续生效, 同时残留的 user_roles 行会阻止角色删除。
+ */
+function replaceUserRole(id: number, roleId: number, extra: Partial<UpdateUserInput> = {}) {
+  return prismaTransaction(async (tx) => {
+    await tx.userRole.deleteMany({ where: { userId: id, roleId: { not: roleId } } })
+    const user = await tx.user.update({
+      where: { id },
+      data: { ...extra, roleId, updateBy: 'system' },
+    })
+    await tx.userRole.upsert({
+      where: { userId_roleId: { userId: id, roleId } },
+      update: {},
+      create: { userId: id, roleId },
+    })
+    return user
+  })
 }
 
 export async function list(q: {
@@ -103,13 +139,18 @@ export async function create(input: CreateUserInput, creatorId: number) {
 
 export async function update(id: number, input: UpdateUserInput) {
   await getById(id)
-  const updated = await prisma.user.update({
-    where: { id },
-    data: { ...input, updateBy: 'system' } as any,
-  })
-  // 状态/角色变更后, 旧 token 立即失效
+  // 角色变更与编辑字段放在同一事务内, 同时清掉旧 UserRole, 避免历史角色继续生效
+  const updated =
+    input.roleId !== undefined
+      ? await replaceUserRole(id, input.roleId, input)
+      : await prisma.user.update({
+          where: { id },
+          data: { ...input, updateBy: 'system' } as any,
+        })
+  // 状态/角色变更后, 旧 token 立即失效, 并清理该用户的权限缓存
   if (input.status !== undefined || input.roleId !== undefined) {
     await bumpAuthVersion(id)
+    invalidateUserPermissionCaches(id, getTenantId())
   }
   logger.info({ id }, '更新用户')
   return toVO(updated)
@@ -129,25 +170,19 @@ export async function remove(id: number, operatorUserId: number) {
     if (!u) throw BizException.notFound(ErrorCode.USER_NOT_FOUND)
     await tx.user.update({ where: { id }, data: { deleted: true } })
   })
-  // 删除后旧 token 立即失效
+  // 删除后旧 token 立即失效, 并清理残留权限缓存
   await bumpAuthVersion(id)
+  invalidateUserPermissionCaches(id, getTenantId())
   logger.info({ id, operatorUserId }, '删除用户')
 }
 
 export async function changeRole(id: number, roleId: number) {
   await getById(id)
-  const u = await prisma.user.update({ where: { id }, data: { roleId, updateBy: 'system' } })
-  await prisma.userRole
-    .upsert({
-      where: { userId_roleId: { userId: id, roleId } },
-      update: {},
-      create: { userId: id, roleId },
-    })
-    .catch((e: any) => {
-      if (e?.code !== 'P2002') throw e
-    })
-  // 角色变更后旧 token 立即失效
+  // 事务内完成「移除旧角色 + 更新主角色 + 补齐新角色」, 避免残留旧 UserRole
+  const u = await replaceUserRole(id, roleId)
+  // 角色变更后旧 token 立即失效, 并清理该用户的权限缓存
   await bumpAuthVersion(id)
+  invalidateUserPermissionCaches(id, getTenantId())
   logger.info({ id, roleId }, '变更用户角色')
   return toVO(u)
 }

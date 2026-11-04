@@ -117,6 +117,17 @@ export const config = {
     const n = parseInt(optional('SLOW_QUERY_MS', '500'), 10)
     return Number.isFinite(n) ? Math.max(0, n) : 500
   })(),
+
+  // 上传文件签名 URL (/uploads/* 需携带 exp + sig 才能访问)
+  // 默认由 JWT_SECRET 派生, 生产环境可单独配置; TTL 限制在 5 分钟 ~ 7 天
+  uploadSignSecret: optional('UPLOAD_SIGN_SECRET', `${required('JWT_SECRET')}:upload`),
+  uploadSignTtl: (() => {
+    const n = parseInt(optional('UPLOAD_SIGN_TTL', String(24 * 60 * 60)), 10)
+    if (!Number.isFinite(n)) return 24 * 60 * 60
+    return Math.min(7 * 24 * 60 * 60, Math.max(5 * 60, n))
+  })(),
+  // 素材公共访问基址 (为空时返回 /uploads/... 相对地址)
+  assetBaseUrl: optional('ASSET_BASE_URL', '').trim().replace(/\/+$/, ''),
 }
 
 export type Config = typeof config

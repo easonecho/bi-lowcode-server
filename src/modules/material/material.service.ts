@@ -9,27 +9,21 @@ import fs from 'fs'
 import { createHash } from 'crypto'
 import { prisma } from '../../config/prisma'
 import { getTenantId } from '../../utils/request-context'
+import { signUploadUrl } from '../../utils/upload-url'
 
 /** 素材存储根目录 (项目根 / uploads) */
 const UPLOAD_DIR = path.resolve(process.cwd(), 'uploads')
 
-/** 素材访问基址 (拼接完整 URL, 避免 /uploads 相对路径在前端 dev server 无法加载) */
-const ASSET_BASE_URL = (process.env.ASSET_BASE_URL ?? '').replace(/\/$/, '')
-
 /**
- * 🔑 将 Material 的 url/thumbnail 拼成完整 URL 返回给前端.
- * 数据库存储相对路径 (/uploads/xxx.mp4), 返回时拼 ASSET_BASE_URL 前缀,
- * 这样前端 <img>/<video> 标签可直接加载, 不依赖 vite proxy 代理 /uploads.
+ * 🔑 将 Material 的 url/thumbnail 转为签名 URL 返回给前端.
+ * 数据库存储相对路径 (/uploads/xxx.mp4), 返回时按 ASSET_BASE_URL 拼接并附加 exp/sig,
+ * 前端 <img>/<video> 标签可直接加载, 且无签名/过期后无法访问.
  */
 function toDTO(m: any) {
   if (!m) return m
   const out = { ...m }
-  if (out.url && typeof out.url === 'string' && out.url.startsWith('/')) {
-    out.url = ASSET_BASE_URL ? ASSET_BASE_URL + out.url : out.url
-  }
-  if (out.thumbnail && typeof out.thumbnail === 'string' && out.thumbnail.startsWith('/')) {
-    out.thumbnail = ASSET_BASE_URL ? ASSET_BASE_URL + out.thumbnail : out.thumbnail
-  }
+  out.url = signUploadUrl(out.url)
+  out.thumbnail = signUploadUrl(out.thumbnail)
   return out
 }
 

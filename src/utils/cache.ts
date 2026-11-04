@@ -91,15 +91,23 @@ export class LruTtlCache<K, V> {
     return this.map.delete(key)
   }
 
-  deleteByPrefix(prefix: string): number {
+  /**
+   * 按 key 谓词删除 (用于按用户/权限维度清理, 不局限于前缀)
+   */
+  deleteByPredicate(predicate: (key: K) => boolean): number {
     let count = 0
     for (const [k, entry] of this.map.entries()) {
-      if (typeof k === 'string' && k.startsWith(prefix)) {
+      if (predicate(k)) {
         this.totalBytes -= entry.bytes
         this.map.delete(k)
         count++
       }
     }
+    return count
+  }
+
+  deleteByPrefix(prefix: string): number {
+    const count = this.deleteByPredicate((k) => typeof k === 'string' && k.startsWith(prefix))
     if (count > 0) {
       logger.debug({ cache: this.name, prefix, count }, '缓存按前缀清理')
     }
@@ -221,21 +229,57 @@ export function invalidateDatasetCache(tenantId: number, datasetId: number): num
   return count
 }
 
-/** 按前缀扫描删除 Redis 缓存 (SCAN 避免阻塞) */
-async function clearRedisByPrefix(matchPattern: string): Promise<void> {
+/**
+ * 失效指定用户的数据集结果缓存 (用户换角色/权限变更后调用)
+ * - 结果缓存 key 形如 ds:<tenant>:<dataset>:<limit>:u<userId>[:r<roleIds>][:...]
+ * - L1 同步清理; L2 Redis 按租户前缀 SCAN 后按用户段过滤, 不阻塞调用方
+ */
+export function invalidateUserDatasetCache(tenantId: number, userId: number): number {
+  const tenantPrefix = `ds:${tenantId}:`
+  const matchesUser = (key: string) =>
+    key.startsWith(tenantPrefix) && (key.includes(`:u${userId}:`) || key.endsWith(`:u${userId}`))
+
+  const count = datasetQueryCache.deleteByPredicate(matchesUser)
+
   const redis = getRedis()
-  if (!redis) return
+  if (redis) {
+    const redisCachePrefix = `${config.redisKeyPrefix}cache:`
+    void clearRedisByPrefix(`${redisCachePrefix}${tenantPrefix}`, (key) =>
+      matchesUser(key.startsWith(redisCachePrefix) ? key.slice(redisCachePrefix.length) : key),
+    ).catch(() => {
+      // clearRedisByPrefix 内部已记录日志
+    })
+  }
+  if (count > 0) {
+    logger.debug({ tenantId, userId, count }, '用户数据集结果缓存已清理')
+  }
+  return count
+}
+
+/** 按前缀扫描删除 Redis 缓存 (SCAN 避免阻塞), 可传入 keyFilter 做二次过滤 */
+async function clearRedisByPrefix(
+  matchPattern: string,
+  keyFilter?: (key: string) => boolean,
+): Promise<number> {
+  const redis = getRedis()
+  if (!redis) return 0
+  let deleted = 0
   try {
     let cursor = '0'
     do {
       const [next, keys] = await redis.scan(cursor, 'MATCH', `${matchPattern}*`, 'COUNT', 200)
       cursor = next
-      if (keys.length > 0) await redis.del(...keys)
+      const targets = keyFilter ? keys.filter(keyFilter) : keys
+      if (targets.length > 0) {
+        await redis.del(...targets)
+        deleted += targets.length
+      }
     } while (cursor !== '0')
-    logger.debug({ matchPattern }, 'Redis 缓存前缀清理完成')
+    logger.debug({ matchPattern, deleted }, 'Redis 缓存前缀清理完成')
   } catch (err) {
     logger.warn({ err, matchPattern }, 'Redis 缓存前缀清理失败')
   }
+  return deleted
 }
 
 if (typeof setInterval !== 'undefined') {

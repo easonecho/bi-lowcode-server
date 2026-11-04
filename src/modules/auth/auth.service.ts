@@ -18,11 +18,8 @@ import {
   decodeTokenExpireAt,
 } from '../../utils/jwt'
 import { blacklistToken, isTokenBlacklisted } from '../../utils/token-blacklist'
-import {
-  assertLoginAllowed,
-  recordLoginFailure,
-  resetLoginFailures,
-} from '../../utils/login-guard'
+import { signUploadUrl } from '../../utils/upload-url'
+import { assertLoginAllowed, recordLoginFailure, resetLoginFailures } from '../../utils/login-guard'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
 import { LoginInput, RegisterInput } from './auth.dto'
@@ -153,7 +150,7 @@ export async function login(data: LoginInput, clientIp?: string): Promise<LoginR
       email: user.email,
       phone: user.phone,
       nickname: user.nickname,
-      avatar: user.avatar,
+      avatar: signUploadUrl(user.avatar) ?? null,
       status: user.status,
       roleId: user.roleId,
       tenantId: user.tenantId,
@@ -232,7 +229,7 @@ export async function register(data: RegisterInput): Promise<RegisterResult> {
   })
 
   // 5. 返回结果 (select 已排除 password)
-  return { ...pair, user }
+  return { ...pair, user: { ...user, avatar: signUploadUrl(user.avatar) ?? null } }
 }
 
 /**
@@ -274,7 +271,7 @@ export async function getProfile(userId: number): Promise<AuthUserResult & { rol
     throw new BizException(ErrorCode.USER_NOT_FOUND)
   }
 
-  return user
+  return { ...user, avatar: signUploadUrl(user.avatar) ?? null }
 }
 
 /**
@@ -339,7 +336,7 @@ export async function refreshToken(refresh: string): Promise<RefreshResult> {
       email: user.email,
       phone: user.phone,
       nickname: user.nickname,
-      avatar: user.avatar,
+      avatar: signUploadUrl(user.avatar) ?? null,
       status: user.status,
       roleId: user.roleId,
       roleIds,

@@ -77,6 +77,21 @@ export function getRoleIds(): number[] {
 }
 
 /**
+ * 当前请求的数据结果缓存维度: u<userId>:r<roleIds...>
+ * - 角色并集变化后 key 随之变化, 避免换角色后仍命中旧角色权限的数据
+ * - 无请求上下文 (脚本/定时任务) 返回 u0
+ */
+export function getUserCacheSuffix(): string {
+  const ctx = als.getStore()
+  if (!ctx) return 'u0'
+  const roles = ctx.roleIds && ctx.roleIds.length > 0 ? ctx.roleIds : [ctx.roleId]
+  const normalized = [...new Set(roles.filter((id) => Number.isFinite(id) && id > 0))].sort(
+    (a, b) => a - b,
+  )
+  return normalized.length > 0 ? `u${ctx.userId}:r${normalized.join('-')}` : `u${ctx.userId}`
+}
+
+/**
  * 校验记录归属当前租户, 不归属则抛 404 (统一返回"资源不存在"以避免泄露跨租户资源是否存在)
  * 注意: 调用方需先做 null/逻辑删除校验; 本函数只负责租户隔离判断。
  */
