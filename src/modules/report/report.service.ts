@@ -21,6 +21,13 @@ import { formatReportTitle, truncateRows } from '../../utils/report-format'
 import { datasetService } from '../dataset/dataset.service'
 import logger from '../../utils/logger'
 import { sendSignedWebhook } from '../../utils/webhook'
+import {
+  parseEmailRecipients,
+  sendDingtalkReport,
+  sendEmailReport,
+  sendWecomReport,
+  type ReportSummary,
+} from '../../utils/report-delivery'
 import { recordSchedulerFailure } from '../../utils/metrics'
 import type {
   CreateSubscriptionInput,
@@ -56,6 +63,19 @@ interface ReportSnapshot {
   generatedAt: string
 }
 
+/** 执行投递所需的订阅字段（避免 any，兼容定时任务与手动触发的两种查询结果） */
+interface ReportSubscriptionForDelivery {
+  id: number
+  dashboardId: number
+  creatorId: number
+  tenantId: number
+  channel: string
+  recipients: string | null
+  webhookUrl: string | null
+  webhookSecret: string | null
+  dashboard?: { id: number; name: string } | null
+}
+
 const subscriptionInclude = {
   dashboard: { select: { id: true, name: true } },
   creator: { select: { id: true, username: true, nickname: true } },
@@ -87,9 +107,26 @@ async function getSubscriptionOrThrow(id: number) {
   return subscription
 }
 
-function validateChannel(channel: string, webhookUrl?: string | null) {
-  if (channel === 'webhook' && !webhookUrl) {
-    throw BizException.paramError('投递渠道为 Webhook 时必须填写回调地址')
+const ROBOT_CHANNELS = new Set(['webhook', 'wecom', 'dingtalk'])
+
+function validateChannel(
+  channel: string,
+  webhookUrl?: string | null,
+  recipients?: string | null,
+) {
+  if (ROBOT_CHANNELS.has(channel) && !webhookUrl) {
+    const label =
+      channel === 'wecom' ? '企业微信机器人' : channel === 'dingtalk' ? '钉钉机器人' : 'Webhook'
+    throw BizException.paramError(`投递渠道为${label}时必须填写机器人/回调地址`)
+  }
+  if (channel === 'email') {
+    const { valid, invalid } = parseEmailRecipients(recipients)
+    if (valid.length === 0) {
+      throw BizException.paramError('投递渠道为邮件时必须填写至少一个有效收件邮箱')
+    }
+    if (invalid.length > 0) {
+      throw BizException.paramError(`收件邮箱格式不正确: ${invalid.slice(0, 3).join(', ')}`)
+    }
   }
 }
 
@@ -114,7 +151,7 @@ export async function listSubscriptions(dashboardId: number) {
 
 export async function createSubscription(input: CreateSubscriptionInput, creatorId: number) {
   await ensureDashboardAccess(input.dashboardId)
-  validateChannel(input.channel, input.webhookUrl)
+  validateChannel(input.channel, input.webhookUrl, input.recipients)
   return prisma.reportSubscription.create({
     data: {
       name: input.name,
@@ -122,7 +159,9 @@ export async function createSubscription(input: CreateSubscriptionInput, creator
       cron: input.cron,
       recipients: input.recipients || null,
       channel: input.channel,
-      webhookUrl: input.channel === 'webhook' ? input.webhookUrl || null : null,
+      webhookUrl: ROBOT_CHANNELS.has(input.channel) ? input.webhookUrl || null : null,
+      webhookSecret:
+        input.channel === 'dingtalk' ? input.webhookSecret || null : null,
       enabled: input.enabled,
       creatorId,
       createBy: 'system',
@@ -136,15 +175,19 @@ export async function updateSubscription(id: number, input: UpdateSubscriptionIn
   const subscription = await getSubscriptionOrThrow(id)
   const channel = input.channel ?? subscription.channel
   const webhookUrl = input.webhookUrl !== undefined ? input.webhookUrl : subscription.webhookUrl
-  validateChannel(channel, webhookUrl)
+  const webhookSecret =
+    input.webhookSecret !== undefined ? input.webhookSecret : subscription.webhookSecret
+  const recipients = input.recipients !== undefined ? input.recipients : subscription.recipients
+  validateChannel(channel, webhookUrl, recipients)
   if (input.dashboardId && input.dashboardId !== subscription.dashboardId) {
     await ensureDashboardAccess(input.dashboardId)
   }
 
   const data: Record<string, unknown> = { ...input, updateBy: 'system' }
   if ('recipients' in input) data.recipients = input.recipients || null
-  // 渠道切回站内时清空 webhook, 避免残留地址
-  data.webhookUrl = channel === 'webhook' ? webhookUrl || null : null
+  // 渠道切换时清理不再使用的地址/密钥，避免残留
+  data.webhookUrl = ROBOT_CHANNELS.has(channel) ? webhookUrl || null : null
+  data.webhookSecret = channel === 'dingtalk' ? webhookSecret || null : null
 
   return prisma.reportSubscription.update({
     where: { id },
@@ -271,8 +314,71 @@ async function buildSnapshot(dashboardId: number): Promise<ReportSnapshot> {
   }
 }
 
+/** 按订阅渠道投递报表，返回写入投递记录的结果摘要 */
+async function deliverReport(
+  subscription: ReportSubscriptionForDelivery,
+  snapshot: ReportSnapshot,
+  now: Date,
+  dashboardName: string,
+): Promise<string> {
+  const title = formatReportTitle(dashboardName, now)
+  const charts = snapshot.charts.map((chart) => ({
+    id: chart.id,
+    name: chart.name,
+    type: chart.type,
+    datasetName: chart.datasetName,
+    rowCount: chart.rows.length,
+    truncated: chart.truncated,
+    error: chart.error,
+  }))
+
+  if (subscription.channel === 'webhook' && subscription.webhookUrl) {
+    const ok = await sendSignedWebhook(subscription.webhookUrl, {
+      subscriptionId: subscription.id,
+      title,
+      dashboard: snapshot.dashboard,
+      charts,
+      generatedAt: snapshot.generatedAt,
+    })
+    return ok ? '报表已生成并推送至 Webhook' : '报表已生成，但 Webhook 推送失败'
+  }
+
+  const summary: ReportSummary = {
+    title,
+    dashboardName,
+    chartCount: snapshot.dashboard.chartCount,
+    generatedAt: snapshot.generatedAt,
+    charts,
+  }
+
+  if (subscription.channel === 'email') {
+    const result = await sendEmailReport({ recipients: subscription.recipients, summary })
+    return `报表已生成；${result.message}`
+  }
+
+  if (subscription.channel === 'wecom') {
+    if (!subscription.webhookUrl) return '报表已生成，但未配置企业微信机器人地址'
+    const result = await sendWecomReport(subscription.webhookUrl, summary)
+    return `报表已生成；${result.message}`
+  }
+
+  if (subscription.channel === 'dingtalk') {
+    if (!subscription.webhookUrl) return '报表已生成，但未配置钉钉机器人地址'
+    const result = await sendDingtalkReport(
+      subscription.webhookUrl,
+      subscription.webhookSecret,
+      summary,
+    )
+    return `报表已生成；${result.message}`
+  }
+
+  return subscription.recipients
+    ? `报表已生成，收件人: ${subscription.recipients}`
+    : '报表已生成（未设置收件人，可在投递记录中查看）'
+}
+
 /** 执行一次报表生成并落库 */
-async function executeReport(subscription: any, now: Date) {
+async function executeReport(subscription: ReportSubscriptionForDelivery, now: Date) {
   const context = await buildSubscriptionContext(subscription)
   let dashboardName: string = subscription.dashboard?.name ?? `看板#${subscription.dashboardId}`
   let status = 'success'
@@ -300,28 +406,9 @@ async function executeReport(subscription: any, now: Date) {
     )
   }
 
-  // Webhook 推送 (仅成功且渠道为 webhook)
-  if (snapshot && subscription.channel === 'webhook' && subscription.webhookUrl) {
-    const ok = await sendSignedWebhook(subscription.webhookUrl, {
-      subscriptionId: subscription.id,
-      title: formatReportTitle(dashboardName, now),
-      dashboard: snapshot.dashboard,
-      charts: snapshot.charts.map((chart) => ({
-        id: chart.id,
-        name: chart.name,
-        type: chart.type,
-        datasetName: chart.datasetName,
-        rowCount: chart.rows.length,
-        truncated: chart.truncated,
-        error: chart.error,
-      })),
-      generatedAt: snapshot.generatedAt,
-    })
-    message = ok ? '报表已生成并推送至 Webhook' : '报表已生成，但 Webhook 推送失败'
-  } else if (snapshot) {
-    message = subscription.recipients
-      ? `报表已生成，收件人: ${subscription.recipients}`
-      : '报表已生成（未设置收件人，可在投递记录中查看）'
+  // 按渠道投递（生成失败时只落库失败记录，不推送残缺报表）
+  if (snapshot) {
+    message = await deliverReport(subscription, snapshot, now, dashboardName)
   }
 
   const delivery = await prisma.reportDelivery.create({

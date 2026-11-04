@@ -23,6 +23,21 @@ export interface WebhookOptions {
   backoffMs?: number[]
   /** 附加请求头 (如业务事件类型) */
   headers?: Record<string, string>
+  /**
+   * 响应体业务校验 (如企业微信/钉钉的 errcode)。
+   * 返回 false 视为不可重试失败, 避免把 HTTP 200 的业务错误当成成功。
+   */
+  validateResponse?: (body: string) => boolean
+}
+
+interface WebhookDeliveryError extends Error {
+  retryable?: boolean
+}
+
+function deliveryError(message: string, retryable: boolean): WebhookDeliveryError {
+  const error = new Error(message) as WebhookDeliveryError
+  error.retryable = retryable
+  return error
 }
 
 function sleep(ms: number): Promise<void> {
@@ -33,9 +48,7 @@ function sleep(ms: number): Promise<void> {
 export function buildWebhookSignature(body: string, timestamp: number): string | null {
   const secret = process.env.WEBHOOK_SIGNING_SECRET || process.env.CRYPTO_KEY
   if (!secret) return null
-  return `sha256=${createHmac('sha256', secret)
-    .update(`${timestamp}.${body}`)
-    .digest('hex')}`
+  return `sha256=${createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')}`
 }
 
 async function postOnce(
@@ -44,6 +57,8 @@ async function postOnce(
   timestamp: number,
   timeoutMs: number,
   extraHeaders?: Record<string, string>,
+  signed = true,
+  validateResponse?: (body: string) => boolean,
 ): Promise<void> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -54,10 +69,10 @@ async function postOnce(
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'User-Agent': 'BI-Lowcode-Webhook/1.0',
-      'X-BI-Timestamp': String(timestamp),
+      ...(signed ? { 'X-BI-Timestamp': String(timestamp) } : {}),
       ...extraHeaders,
     }
-    const signature = buildWebhookSignature(body, timestamp)
+    const signature = signed ? buildWebhookSignature(body, timestamp) : null
     if (signature) headers['X-BI-Signature'] = signature
 
     const res = await fetchFn(url, {
@@ -68,10 +83,14 @@ async function postOnce(
       redirect: 'error',
     })
     if (!res.ok) {
-      const err: any = new Error(`Webhook HTTP ${res.status}`)
       // 4xx (除 429) 属于配置/鉴权问题, 重试无意义
-      err.retryable = res.status >= 500 || res.status === 429
-      throw err
+      throw deliveryError(`Webhook HTTP ${res.status}`, res.status >= 500 || res.status === 429)
+    }
+    if (validateResponse) {
+      const text = await res.text().catch(() => '')
+      if (!validateResponse(text)) {
+        throw deliveryError('Webhook 响应体校验失败', false)
+      }
     }
   } finally {
     clearTimeout(timer)
@@ -88,14 +107,11 @@ export async function assertSafeWebhookUrl(url: string): Promise<URL> {
   return parsed
 }
 
-/**
- * 投递 Webhook, 成功返回 true; 地址非法/最终失败返回 false。
- * 失败只记录 warn/info 日志, 不抛异常, 避免阻断告警评估与报表落库。
- */
-export async function sendSignedWebhook(
+async function deliverWithRetry(
   url: string,
   payload: Record<string, unknown>,
-  options: WebhookOptions = {},
+  options: WebhookOptions,
+  signed: boolean,
 ): Promise<boolean> {
   try {
     await assertSafeWebhookUrl(url)
@@ -112,14 +128,22 @@ export async function sendSignedWebhook(
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      await postOnce(url, body, timestamp, timeoutMs, options.headers)
+      await postOnce(
+        url,
+        body,
+        timestamp,
+        timeoutMs,
+        options.headers,
+        signed,
+        options.validateResponse,
+      )
       return true
-    } catch (e: any) {
-      const retryable = e?.retryable !== false
+    } catch (e: unknown) {
+      const retryable = (e as WebhookDeliveryError | undefined)?.retryable !== false
       const isLast = attempt >= maxAttempts
       if (!retryable || isLast) {
         logger.warn(
-          { url, attempt, retryable, err: e?.message ?? e },
+          { url, attempt, retryable, err: e instanceof Error ? e.message : e },
           'Webhook 投递失败',
         )
         return false
@@ -130,4 +154,28 @@ export async function sendSignedWebhook(
     }
   }
   return false
+}
+
+/**
+ * 投递 Webhook, 成功返回 true; 地址非法/最终失败返回 false。
+ * 失败只记录 warn/info 日志, 不抛异常, 避免阻断告警评估与报表落库。
+ */
+export async function sendSignedWebhook(
+  url: string,
+  payload: Record<string, unknown>,
+  options: WebhookOptions = {},
+): Promise<boolean> {
+  return deliverWithRetry(url, payload, options, true)
+}
+
+/**
+ * 投递机器人/通用 JSON Webhook（不附加 BI HMAC 签名头）。
+ * 用于企业微信、钉钉等已有自身鉴权机制的接收方。
+ */
+export async function sendJsonWebhook(
+  url: string,
+  payload: Record<string, unknown>,
+  options: WebhookOptions = {},
+): Promise<boolean> {
+  return deliverWithRetry(url, payload, options, false)
 }

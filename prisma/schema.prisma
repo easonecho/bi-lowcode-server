@@ -812,8 +812,9 @@ model ReportSubscription {
   dashboard   Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
   cron        String    @default("0 9 * * *") @db.VarChar(100) // 标准 5 段 cron
   recipients  String?   @db.VarChar(500) // 收件人 (逗号分隔, 站内展示)
-  channel     String    @default("inbox") @db.VarChar(20) // inbox=站内投递 | webhook=回调推送
-  webhookUrl  String?   @db.VarChar(500) // channel=webhook 时的回调地址
+  channel        String    @default("inbox") @db.VarChar(20) // inbox=站内 | webhook=回调 | email=邮件 | wecom=企业微信 | dingtalk=钉钉
+  webhookUrl     String?   @db.VarChar(500) // webhook/企业微信/钉钉机器人地址
+  webhookSecret  String?   @db.VarChar(255) // 钉钉机器人加签密钥（可选）
   enabled     Boolean   @default(true)
   lastRunAt   DateTime? // 上次生成时间
   lastStatus  String?   @db.VarChar(20) // success | failed

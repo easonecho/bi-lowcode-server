@@ -10,7 +10,7 @@ const cronSchema = z
   .refine((value) => value.split(/\s+/).length === 5, 'cron 表达式应为 5 段')
   .refine((value) => /^[\d*/,/\-\s]+$/.test(value), 'cron 表达式包含非法字符')
 
-const channelEnum = z.enum(['inbox', 'webhook'])
+const channelEnum = z.enum(['inbox', 'webhook', 'email', 'wecom', 'dingtalk'])
 
 const subscriptionBodySchema = z.object({
   name: z.string().min(1).max(100),
@@ -19,6 +19,7 @@ const subscriptionBodySchema = z.object({
   recipients: z.string().max(500).nullable().optional(),
   channel: channelEnum.default('inbox'),
   webhookUrl: z.string().url().max(500).nullable().optional(),
+  webhookSecret: z.string().trim().max(255).nullable().optional(),
   enabled: z.boolean().optional().default(true),
 })
 
@@ -30,6 +31,7 @@ const updateSubscriptionBodySchema = z
     recipients: z.string().max(500).nullable().optional(),
     channel: channelEnum.optional(),
     webhookUrl: z.string().url().max(500).nullable().optional(),
+    webhookSecret: z.string().trim().max(255).nullable().optional(),
     enabled: z.boolean().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, '至少提供一个字段')
