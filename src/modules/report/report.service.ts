@@ -31,8 +31,10 @@ import {
   sendDingtalkReport,
   sendEmailReport,
   sendWecomReport,
+  withDeliveryRetry,
   type ReportSummary,
 } from '../../utils/report-delivery'
+import { buildReportPdf, buildReportPdfFilename } from '../../utils/report-pdf'
 import { recordSchedulerFailure } from '../../utils/metrics'
 import type {
   CreateSubscriptionInput,
@@ -44,6 +46,20 @@ import type {
 const MAX_CHARTS = 20
 /** 每张图表最多保留多少行数据 */
 const MAX_ROWS = 50
+
+function envInt(name: string, fallback: number, min: number, max: number): number {
+  const parsed = Number.parseInt(process.env[name] || '', 10)
+  if (!Number.isFinite(parsed)) return fallback
+  return Math.min(max, Math.max(min, parsed))
+}
+
+/** 投递失败重试次数与指数退避基数 */
+const DELIVERY_ATTEMPTS = envInt('REPORT_DELIVERY_ATTEMPTS', 3, 1, 5)
+const DELIVERY_RETRY_DELAY_MS = envInt('REPORT_DELIVERY_RETRY_DELAY_MS', 1000, 0, 10000)
+
+function withRetryHint(message: string, attempts: number): string {
+  return attempts > 1 ? `${message}（重试 ${attempts - 1} 次）` : message
+}
 
 interface ReportChartSnapshot {
   id: number
@@ -314,13 +330,13 @@ async function buildSnapshot(dashboardId: number): Promise<ReportSnapshot> {
   }
 }
 
-/** 按订阅渠道投递报表，返回写入投递记录的结果摘要 */
+/** 按订阅渠道投递报表，返回投递结果 */
 async function deliverReport(
   subscription: ReportSubscriptionForDelivery,
   snapshot: ReportSnapshot,
   now: Date,
   dashboardName: string,
-): Promise<string> {
+): Promise<{ ok: boolean; message: string }> {
   const title = formatReportTitle(dashboardName, now)
   const charts = snapshot.charts.map((chart) => ({
     id: chart.id,
@@ -332,15 +348,27 @@ async function deliverReport(
     error: chart.error,
   }))
 
+  const retryOptions = { attempts: DELIVERY_ATTEMPTS, delayMs: DELIVERY_RETRY_DELAY_MS }
+
   if (subscription.channel === 'webhook' && subscription.webhookUrl) {
-    const ok = await sendSignedWebhook(subscription.webhookUrl, {
-      subscriptionId: subscription.id,
-      title,
-      dashboard: snapshot.dashboard,
-      charts,
-      generatedAt: snapshot.generatedAt,
-    })
-    return ok ? '报表已生成并推送至 Webhook' : '报表已生成，但 Webhook 推送失败'
+    const result = await withDeliveryRetry(async () => {
+      const ok = await sendSignedWebhook(subscription.webhookUrl as string, {
+        subscriptionId: subscription.id,
+        title,
+        dashboard: snapshot.dashboard,
+        charts,
+        generatedAt: snapshot.generatedAt,
+      })
+      return {
+        ok,
+        retryable: true,
+        message: ok ? '已推送至 Webhook' : 'Webhook 推送失败',
+      }
+    }, retryOptions)
+    return {
+      ok: result.ok,
+      message: `报表已生成；${withRetryHint(result.message, result.attempts)}`,
+    }
   }
 
   const summary: ReportSummary = {
@@ -352,29 +380,88 @@ async function deliverReport(
   }
 
   if (subscription.channel === 'email') {
-    const result = await sendEmailReport({ recipients: subscription.recipients, summary })
-    return `报表已生成；${result.message}`
+    let attachments: { filename: string; content: Buffer }[] | undefined
+    let pdfNote = ''
+    try {
+      const pdf = await buildReportPdf({
+        title,
+        dashboardName,
+        generatedAt: snapshot.generatedAt,
+        chartCount: snapshot.dashboard.chartCount,
+        charts: snapshot.charts.map((chart) => ({
+          name: chart.name,
+          datasetName: chart.datasetName,
+          columns: chart.columns,
+          rows: chart.rows,
+          truncated: chart.truncated,
+          error: chart.error,
+        })),
+      })
+      if (pdf) {
+        attachments = [{ filename: buildReportPdfFilename(dashboardName, now), content: pdf }]
+      } else {
+        pdfNote = '；未找到中文字体，PDF 附件已跳过'
+      }
+    } catch (e) {
+      pdfNote = '；PDF 附件生成失败'
+      logger.warn(
+        {
+          module: 'report',
+          action: 'pdf',
+          subscriptionId: subscription.id,
+          reason: e instanceof Error ? e.message : String(e),
+        },
+        '报表 PDF 附件生成失败',
+      )
+    }
+
+    const result = await withDeliveryRetry(
+      () => sendEmailReport({ recipients: subscription.recipients, summary, attachments }),
+      retryOptions,
+    )
+    return {
+      ok: result.ok,
+      message: `报表已生成；${withRetryHint(result.message, result.attempts)}${
+        result.ok ? pdfNote : ''
+      }`,
+    }
   }
 
   if (subscription.channel === 'wecom') {
-    if (!subscription.webhookUrl) return '报表已生成，但未配置企业微信机器人地址'
-    const result = await sendWecomReport(subscription.webhookUrl, summary)
-    return `报表已生成；${result.message}`
+    if (!subscription.webhookUrl) {
+      return { ok: false, message: '报表已生成，但未配置企业微信机器人地址' }
+    }
+    const result = await withDeliveryRetry(
+      () => sendWecomReport(subscription.webhookUrl as string, summary),
+      retryOptions,
+    )
+    return {
+      ok: result.ok,
+      message: `报表已生成；${withRetryHint(result.message, result.attempts)}`,
+    }
   }
 
   if (subscription.channel === 'dingtalk') {
-    if (!subscription.webhookUrl) return '报表已生成，但未配置钉钉机器人地址'
-    const result = await sendDingtalkReport(
-      subscription.webhookUrl,
-      subscription.webhookSecret,
-      summary,
+    if (!subscription.webhookUrl) {
+      return { ok: false, message: '报表已生成，但未配置钉钉机器人地址' }
+    }
+    const result = await withDeliveryRetry(
+      () =>
+        sendDingtalkReport(subscription.webhookUrl as string, subscription.webhookSecret, summary),
+      retryOptions,
     )
-    return `报表已生成；${result.message}`
+    return {
+      ok: result.ok,
+      message: `报表已生成；${withRetryHint(result.message, result.attempts)}`,
+    }
   }
 
-  return subscription.recipients
-    ? `报表已生成，收件人: ${subscription.recipients}`
-    : '报表已生成（未设置收件人，可在投递记录中查看）'
+  return {
+    ok: true,
+    message: subscription.recipients
+      ? `报表已生成，收件人: ${subscription.recipients}`
+      : '报表已生成（未设置收件人，可在投递记录中查看）',
+  }
 }
 
 /** 执行一次报表生成并落库 */
@@ -408,7 +495,9 @@ async function executeReport(subscription: ReportSubscriptionForDelivery, now: D
 
   // 按渠道投递（生成失败时只落库失败记录，不推送残缺报表）
   if (snapshot) {
-    message = await deliverReport(subscription, snapshot, now, dashboardName)
+    const delivery = await deliverReport(subscription, snapshot, now, dashboardName)
+    message = delivery.message
+    if (!delivery.ok) status = 'failed'
   }
 
   const delivery = await prisma.reportDelivery.create({
