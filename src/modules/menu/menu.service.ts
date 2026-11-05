@@ -82,13 +82,17 @@ export async function getPermsByRoleIds(roleIds: number[]): Promise<string[]> {
   const tenantId = getTenantId()
   const isAdmin = await hasAdminRole(roleIds)
 
+  // 超管直接返回通配符, 与角色表 permissions: ['*'] 保持一致;
+  // 否则新增管理页若漏配菜单权限码, admin 也会被前端路由守卫拦截
+  if (isAdmin) return ['*']
+
   const rows = await prisma.menu.findMany({
     where: {
       deleted: false,
       tenantId,
       status: 1,
       perms: { not: null },
-      ...(isAdmin ? {} : { roleMenus: { some: { roleId: { in: roleIds } } } }),
+      roleMenus: { some: { roleId: { in: roleIds } } },
     },
     select: { perms: true },
   })
