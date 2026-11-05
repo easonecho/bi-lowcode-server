@@ -7,7 +7,7 @@ import { prisma } from '../../config/prisma'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
 import { parsePagination, paginate } from '../../utils/paginate'
-import { getTenantId } from '../../utils/request-context'
+import { getTenantId, getAuditUsername } from '../../utils/request-context'
 import logger from '../../utils/logger'
 import { prismaTransaction } from '../../utils/base-service'
 import { bumpAuthVersion } from '../../utils/auth-version'
@@ -45,7 +45,7 @@ function replaceUserRole(id: number, roleId: number, extra: Partial<UpdateUserIn
     await tx.userRole.deleteMany({ where: { userId: id, roleId: { not: roleId } } })
     const user = await tx.user.update({
       where: { id },
-      data: { ...extra, roleId, updateBy: 'system' },
+      data: { ...extra, roleId, updateBy: getAuditUsername() },
     })
     await tx.userRole.upsert({
       where: { userId_roleId: { userId: id, roleId } },
@@ -123,7 +123,7 @@ export async function create(input: CreateUserInput, creatorId: number) {
       roleId: input.roleId,
       status: input.status,
       tenantId: getTenantId(),
-      createBy: 'system',
+      createBy: getAuditUsername(),
     },
   })
   if (input.roleId) {
@@ -145,7 +145,7 @@ export async function update(id: number, input: UpdateUserInput) {
       ? await replaceUserRole(id, input.roleId, input)
       : await prisma.user.update({
           where: { id },
-          data: { ...input, updateBy: 'system' } as any,
+          data: { ...input, updateBy: getAuditUsername() } as any,
         })
   // 状态/角色变更后, 旧 token 立即失效, 并清理该用户的权限缓存
   if (input.status !== undefined || input.roleId !== undefined) {
@@ -197,7 +197,7 @@ export async function resetPassword(id: number, password: string, operatorId: nu
   const hashedPassword = await bcrypt.hash(password, 10)
   const updated = await prisma.user.update({
     where: { id },
-    data: { password: hashedPassword, updateBy: 'system' },
+    data: { password: hashedPassword, updateBy: getAuditUsername() },
   })
   // 改密后旧 token 立即失效
   await bumpAuthVersion(id)

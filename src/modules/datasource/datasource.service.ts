@@ -26,10 +26,14 @@ import {
   type TableField,
 } from '../../utils/db-pool'
 import { paginate, parsePagination } from '../../utils/paginate'
-import { getTenantId, ensureTenantScope } from '../../utils/request-context'
+import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
 import { assertSafeDbHost } from '../../utils/network-guard'
-import { buildMetaKey, cachedMetadata, invalidateDatasourceMetadata } from '../../utils/metadata-cache'
+import {
+  buildMetaKey,
+  cachedMetadata,
+  invalidateDatasourceMetadata,
+} from '../../utils/metadata-cache'
 import { CreateDatasourceInput, UpdateDatasourceInput } from './datasource.dto'
 
 /** 响应中携带的数据源信息 (已排除/屏蔽密码) */
@@ -193,7 +197,7 @@ export async function create(input: CreateDatasourceInput, creatorId: number) {
       description: input.description,
       options: input.options as any,
       creatorId,
-      createBy: 'system',
+      createBy: getAuditUsername(),
       tenantId: getTenantId(),
     },
   })
@@ -221,7 +225,7 @@ export async function update(id: number, input: UpdateDatasourceInput) {
     await assertSafeDbHost(input.host)
   }
 
-  const data: any = { ...input, updateBy: 'system' }
+  const data: any = { ...input, updateBy: getAuditUsername() }
 
   if (input.password) {
     data.password = encrypt(input.password)

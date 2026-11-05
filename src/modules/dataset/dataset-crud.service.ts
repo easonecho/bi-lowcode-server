@@ -13,7 +13,7 @@ import { prismaTransaction } from '../../utils/base-service'
 import { prisma } from '../../config/prisma'
 import logger from '../../utils/logger'
 import { CreateDatasetInput, UpdateDatasetInput } from './dataset.dto'
-import { getTenantId, ensureTenantScope } from '../../utils/request-context'
+import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
 import { invalidateDatasetCache } from '../../utils/cache'
 import { buildMetaKey, cachedMetadata, invalidateDatasetMetadata } from '../../utils/metadata-cache'
@@ -100,7 +100,7 @@ export async function create(input: CreateDatasetInput, creatorId: number) {
       cacheEnabled: input.cacheEnabled,
       cacheTtl: input.cacheTtl,
       creatorId,
-      createBy: 'system',
+      createBy: getAuditUsername(),
       tenantId,
     },
   })
@@ -126,7 +126,7 @@ export async function update(id: number, input: UpdateDatasetInput) {
 
   const updated = await prisma.dataset.update({
     where: { id },
-    data: { ...input, updateBy: 'system' } as any,
+    data: { ...input, updateBy: getAuditUsername() } as any,
   })
 
   if (invalidating) {

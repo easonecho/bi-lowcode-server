@@ -10,7 +10,7 @@ import { parsePagination, paginate } from '../../utils/paginate'
 import { prismaTransaction } from '../../utils/base-service'
 import logger from '../../utils/logger'
 import { CreateDashboardInput, UpdateDashboardInput } from './dashboard.dto'
-import { getTenantId, ensureTenantScope } from '../../utils/request-context'
+import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
 import { signUploadUrlsDeep } from '../../utils/upload-url'
 
@@ -136,7 +136,7 @@ export async function getById(id: number) {
 
 export async function create(input: CreateDashboardInput, creatorId: number) {
   const d = await prisma.dashboard.create({
-    data: { ...input, creatorId, createBy: 'system', tenantId: getTenantId() } as any,
+    data: { ...input, creatorId, createBy: getAuditUsername(), tenantId: getTenantId() } as any,
   })
   return signDashboardAssets(d)
 }
@@ -145,7 +145,7 @@ export async function update(id: number, input: UpdateDashboardInput) {
   await loadDashboard(id)
   const { version, ...data } = input
   // 🔑 groupId 与 group 关系字段在 Prisma 类型上互斥，沿用原有的 any 断言
-  const updateData = { ...data, updateBy: 'system', version: { increment: 1 } } as any
+  const updateData = { ...data, updateBy: getAuditUsername(), version: { increment: 1 } } as any
   // 🔑 乐观锁：带 version 时用 updateMany 原子校验并自增，避免并发覆盖
   if (version !== undefined) {
     const r = await prisma.dashboard.updateMany({
@@ -192,7 +192,7 @@ export async function copy(id: number, creatorId: number) {
       status: 0,
       isPublic: false,
       creatorId,
-      createBy: 'system',
+      createBy: getAuditUsername(),
       tenantId: getTenantId(),
     } as any,
   })

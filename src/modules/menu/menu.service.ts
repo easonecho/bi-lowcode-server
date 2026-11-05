@@ -8,7 +8,7 @@ import { ErrorCode } from '../../constants/error-code'
 import logger from '../../utils/logger'
 import { prismaTransaction } from '../../utils/base-service'
 import { CreateMenuInput, UpdateMenuInput } from './menu.dto'
-import { getTenantId, ensureTenantScope } from '../../utils/request-context'
+import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/request-context'
 
 export interface MenuTreeNode {
   id: number
@@ -146,7 +146,7 @@ export async function create(input: CreateMenuInput) {
     if (!p || p.deleted) throw new BizException(ErrorCode.MENU_PARENT_INVALID)
   }
   const r = await prisma.menu.create({
-    data: { ...input, tenantId, createBy: 'system' } as any,
+    data: { ...input, tenantId, createBy: getAuditUsername() } as any,
   })
   logger.info({ id: r.id, name: input.name }, '创建菜单')
   return toVO(r)
@@ -161,7 +161,7 @@ export async function update(id: number, input: UpdateMenuInput) {
   }
   const r = await prisma.menu.update({
     where: { id },
-    data: { ...input, updateBy: 'system' } as any,
+    data: { ...input, updateBy: getAuditUsername() } as any,
   })
   logger.info({ id }, '更新菜单')
   return toVO(r)

@@ -13,7 +13,7 @@ import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
 import { parsePagination, paginate } from '../../utils/paginate'
 import { prismaTransaction } from '../../utils/base-service'
-import { getTenantId, ensureTenantScope } from '../../utils/request-context'
+import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
 import logger from '../../utils/logger'
 import { signUploadUrl, signUploadUrlsDeep } from '../../utils/upload-url'
@@ -150,7 +150,7 @@ export async function createVersion(
         remark: input.remark || null,
         snapshot: snapshot as any,
         creatorId,
-        createBy: 'system',
+        createBy: getAuditUsername(),
         tenantId,
       },
     })
@@ -186,7 +186,7 @@ export async function restoreVersion(dashboardId: number, versionId: number, cre
         remark: `恢复前自动备份 (即将恢复 v${version.versionNo})`,
         snapshot: buildSnapshot(dashboard) as any,
         creatorId,
-        createBy: 'system',
+        createBy: getAuditUsername(),
         tenantId,
       },
     })
@@ -199,7 +199,7 @@ export async function restoreVersion(dashboardId: number, versionId: number, cre
         description: snapshot.description ?? null,
         layout: snapshot.layout ? (JSON.parse(JSON.stringify(snapshot.layout)) as any) : null,
         thumbnail: snapshot.thumbnail ?? null,
-        updateBy: 'system',
+        updateBy: getAuditUsername(),
       },
     })
     return { backupVersionNo: backup.versionNo, dashboard: updated }
@@ -218,7 +218,7 @@ export async function removeVersion(dashboardId: number, versionId: number) {
   await getVersionOrThrow(dashboardId, versionId)
   await prisma.dashboardVersion.update({
     where: { id: versionId },
-    data: { deleted: true, updateBy: 'system' },
+    data: { deleted: true, updateBy: getAuditUsername() },
   })
   logger.info({ dashboardId, versionId }, '删除看板版本')
 }

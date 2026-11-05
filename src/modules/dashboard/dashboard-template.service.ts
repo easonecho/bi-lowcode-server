@@ -10,7 +10,7 @@
 import { prisma } from '../../config/prisma'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
-import { getTenantId, ensureTenantScope } from '../../utils/request-context'
+import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/request-context'
 import { signUploadUrl, signUploadUrlsDeep } from '../../utils/upload-url'
 import type {
   CreateDashboardTemplateInput,
@@ -83,7 +83,7 @@ export async function create(input: CreateDashboardTemplateInput, creatorId: num
   const tenantId = getTenantId()
   await ensureUniqueName(input.name, tenantId)
   const t = await prisma.dashboardTemplate.create({
-    data: { ...input, creatorId, createBy: 'system', tenantId } as any,
+    data: { ...input, creatorId, createBy: getAuditUsername(), tenantId } as any,
   })
   return signTemplateAssets(t)
 }
@@ -95,7 +95,7 @@ export async function update(id: number, input: UpdateDashboardTemplateInput) {
     if (input.thumbnail !== undefined) {
       const updated = await prisma.dashboardTemplate.update({
         where: { id },
-        data: { thumbnail: input.thumbnail, updateBy: 'system' } as any,
+        data: { thumbnail: input.thumbnail, updateBy: getAuditUsername() } as any,
       })
       return signTemplateAssets(updated)
     }
@@ -110,7 +110,7 @@ export async function update(id: number, input: UpdateDashboardTemplateInput) {
   }
   const updated = await prisma.dashboardTemplate.update({
     where: { id },
-    data: { ...input, updateBy: 'system' } as any,
+    data: { ...input, updateBy: getAuditUsername() } as any,
   })
   return signTemplateAssets(updated)
 }
@@ -151,7 +151,7 @@ export async function saveAsTemplate(
         isPublic: input.isPublic ?? true,
         isSystem: false, // 🔑 saveAsTemplate 始终生成用户模板
         creatorId,
-        createBy: 'system',
+        createBy: getAuditUsername(),
         tenantId,
       } as any,
     }),
@@ -179,7 +179,7 @@ export async function applyTemplate(
       status: 0, // 草稿
       isPublic: input.isPublic ?? false,
       creatorId,
-      createBy: 'system',
+      createBy: getAuditUsername(),
       tenantId,
     } as any,
   })

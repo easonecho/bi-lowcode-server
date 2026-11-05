@@ -11,7 +11,7 @@ import { parsePagination, paginate } from '../../utils/paginate'
 import logger from '../../utils/logger'
 import { prismaTransaction } from '../../utils/base-service'
 import { CreateDepartmentInput, UpdateDepartmentInput } from './department.dto'
-import { getTenantId, ensureTenantScope } from '../../utils/request-context'
+import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/request-context'
 
 function toVO(d: any) {
   return d
@@ -137,7 +137,7 @@ export async function create(input: CreateDepartmentInput) {
       leaderId: input.leaderId ?? null,
       status: input.status,
       tenantId,
-      createBy: 'system',
+      createBy: getAuditUsername(),
     },
   })
   logger.info({ id: record.id, name: input.name }, '创建部门')
@@ -182,7 +182,7 @@ export async function update(id: number, input: UpdateDepartmentInput) {
     data: {
       ...input,
       parentId: input.parentId === undefined ? undefined : (input.parentId ?? null),
-      updateBy: 'system',
+      updateBy: getAuditUsername(),
     } as any,
   })
   logger.info({ id }, '更新部门')

@@ -6,7 +6,7 @@
 import { prisma } from '../../config/prisma'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
-import { getTenantId } from '../../utils/request-context'
+import { getTenantId, getAuditUsername } from '../../utils/request-context'
 import type { CreateSystemConfigInput, UpdateSystemConfigInput } from './sys-config.dto'
 
 export async function list(keyword?: string) {
@@ -39,7 +39,7 @@ export async function create(input: CreateSystemConfigInput) {
   })
   if (exists) throw new BizException(ErrorCode.SYS_CONFIG_KEY_EXISTS, '配置键名已存在')
   return prisma.systemConfig.create({
-    data: { ...input, tenantId, createBy: 'system' },
+    data: { ...input, tenantId, createBy: getAuditUsername() },
   })
 }
 
@@ -56,7 +56,7 @@ export async function update(id: number, input: UpdateSystemConfigInput) {
   }
   return prisma.systemConfig.update({
     where: { id },
-    data: { ...input, updateBy: 'system' },
+    data: { ...input, updateBy: getAuditUsername() },
   })
 }
 

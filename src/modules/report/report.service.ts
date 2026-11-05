@@ -14,7 +14,12 @@ import { prisma } from '../../config/prisma'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
 import { parsePagination, paginate } from '../../utils/paginate'
-import { getTenantId, ensureTenantScope, runWithContext } from '../../utils/request-context'
+import {
+  getTenantId,
+  ensureTenantScope,
+  runWithContext,
+  getAuditUsername,
+} from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
 import { matchCron, isSameMinute } from '../../utils/cron'
 import { formatReportTitle, truncateRows } from '../../utils/report-format'
@@ -109,11 +114,7 @@ async function getSubscriptionOrThrow(id: number) {
 
 const ROBOT_CHANNELS = new Set(['webhook', 'wecom', 'dingtalk'])
 
-function validateChannel(
-  channel: string,
-  webhookUrl?: string | null,
-  recipients?: string | null,
-) {
+function validateChannel(channel: string, webhookUrl?: string | null, recipients?: string | null) {
   if (ROBOT_CHANNELS.has(channel) && !webhookUrl) {
     const label =
       channel === 'wecom' ? '企业微信机器人' : channel === 'dingtalk' ? '钉钉机器人' : 'Webhook'
@@ -160,11 +161,10 @@ export async function createSubscription(input: CreateSubscriptionInput, creator
       recipients: input.recipients || null,
       channel: input.channel,
       webhookUrl: ROBOT_CHANNELS.has(input.channel) ? input.webhookUrl || null : null,
-      webhookSecret:
-        input.channel === 'dingtalk' ? input.webhookSecret || null : null,
+      webhookSecret: input.channel === 'dingtalk' ? input.webhookSecret || null : null,
       enabled: input.enabled,
       creatorId,
-      createBy: 'system',
+      createBy: getAuditUsername(),
       tenantId: getTenantId(),
     },
     include: subscriptionInclude,
@@ -183,7 +183,7 @@ export async function updateSubscription(id: number, input: UpdateSubscriptionIn
     await ensureDashboardAccess(input.dashboardId)
   }
 
-  const data: Record<string, unknown> = { ...input, updateBy: 'system' }
+  const data: Record<string, unknown> = { ...input, updateBy: getAuditUsername() }
   if ('recipients' in input) data.recipients = input.recipients || null
   // 渠道切换时清理不再使用的地址/密钥，避免残留
   data.webhookUrl = ROBOT_CHANNELS.has(channel) ? webhookUrl || null : null
@@ -200,7 +200,7 @@ export async function removeSubscription(id: number) {
   await getSubscriptionOrThrow(id)
   await prisma.reportSubscription.update({
     where: { id },
-    data: { deleted: true, updateBy: 'system' },
+    data: { deleted: true, updateBy: getAuditUsername() },
   })
   logger.info({ id }, '删除报表订阅')
 }

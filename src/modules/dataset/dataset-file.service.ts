@@ -14,7 +14,7 @@ import { prismaTransaction } from '../../utils/base-service'
 import { prisma } from '../../config/prisma'
 import logger from '../../utils/logger'
 import { parseTabularFile } from '../../utils/tabular-file'
-import { getTenantId } from '../../utils/request-context'
+import { getTenantId, getAuditUsername } from '../../utils/request-context'
 import { invalidateDatasetCache } from '../../utils/cache'
 import { invalidateDatasetMetadata } from '../../utils/metadata-cache'
 import { getById } from './dataset-crud.service'
@@ -122,7 +122,7 @@ export async function uploadFile(
         datasourceId: null,
         sql: '',
         creatorId,
-        createBy: 'system',
+        createBy: getAuditUsername(),
         tenantId,
       },
     })

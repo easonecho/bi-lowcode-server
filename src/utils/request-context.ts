@@ -77,6 +77,15 @@ export function getRoleIds(): number[] {
 }
 
 /**
+ * 获取资源审计用户名 (createBy / updateBy)
+ * - HTTP 请求链路: 返回当前登录用户名
+ * - 定时任务 / 脚本 / seed 等无请求上下文场景: 返回 'system'
+ */
+export function getAuditUsername(): string {
+  return als.getStore()?.username || 'system'
+}
+
+/**
  * 当前请求的数据结果缓存维度: u<userId>:r<roleIds...>
  * - 角色并集变化后 key 随之变化, 避免换角色后仍命中旧角色权限的数据
  * - 无请求上下文 (脚本/定时任务) 返回 u0

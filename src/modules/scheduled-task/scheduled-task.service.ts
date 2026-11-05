@@ -8,7 +8,7 @@ import { prisma } from '../../config/prisma'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
 import logger from '../../utils/logger'
-import { getTenantId } from '../../utils/request-context'
+import { getTenantId, getAuditUsername } from '../../utils/request-context'
 import type { CreateScheduledTaskInput, UpdateScheduledTaskInput } from './scheduled-task.dto'
 
 /** 简易 cron 校验: 5-7 段, 每段符合 * / 数字 / 区间 / 列表 / 步长 */
@@ -49,7 +49,7 @@ export async function create(input: CreateScheduledTaskInput) {
   })
   if (exists) throw new BizException(ErrorCode.TASK_NAME_EXISTS, '任务名称已存在')
   return prisma.scheduledTask.create({
-    data: { ...input, tenantId, createBy: 'system' },
+    data: { ...input, tenantId, createBy: getAuditUsername() },
   })
 }
 
@@ -68,7 +68,7 @@ export async function update(id: number, input: UpdateScheduledTaskInput) {
   }
   return prisma.scheduledTask.update({
     where: { id },
-    data: { ...input, updateBy: 'system' },
+    data: { ...input, updateBy: getAuditUsername() },
   })
 }
 
@@ -81,7 +81,7 @@ export async function toggleStatus(id: number) {
   const t = await getById(id)
   return prisma.scheduledTask.update({
     where: { id },
-    data: { status: t.status === 1 ? 0 : 1, updateBy: 'system' },
+    data: { status: t.status === 1 ? 0 : 1, updateBy: getAuditUsername() },
   })
 }
 

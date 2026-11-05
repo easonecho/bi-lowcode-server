@@ -13,7 +13,12 @@ import { prisma } from '../../config/prisma'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
 import { parsePagination, paginate } from '../../utils/paginate'
-import { getTenantId, ensureTenantScope, runWithContext } from '../../utils/request-context'
+import {
+  getTenantId,
+  ensureTenantScope,
+  runWithContext,
+  getAuditUsername,
+} from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
 import { matchCron, isSameMinute } from '../../utils/cron'
 import { compareValue } from '../../utils/alert-metrics'
@@ -112,7 +117,7 @@ export async function createRule(input: CreateAlertRuleInput, creatorId: number)
       enabled: input.enabled,
       webhookUrl: input.webhookUrl || null,
       creatorId,
-      createBy: 'system',
+      createBy: getAuditUsername(),
       tenantId: getTenantId(),
     },
   })
@@ -129,7 +134,7 @@ export async function updateRule(id: number, input: UpdateAlertRuleInput) {
     await ensureDatasetAccess(input.datasetId)
   }
 
-  const data: Record<string, unknown> = { ...input, updateBy: 'system' }
+  const data: Record<string, unknown> = { ...input, updateBy: getAuditUsername() }
   if ('field' in input) data.field = input.field || null
   if ('webhookUrl' in input) data.webhookUrl = input.webhookUrl || null
 
@@ -140,7 +145,7 @@ export async function removeRule(id: number) {
   await getRuleOrThrow(id)
   await prisma.alertRule.update({
     where: { id },
-    data: { deleted: true, updateBy: 'system' },
+    data: { deleted: true, updateBy: getAuditUsername() },
   })
   logger.info({ id }, '删除告警规则')
 }

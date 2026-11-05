@@ -6,7 +6,7 @@
 import { prisma } from '../../config/prisma'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
-import { getTenantId } from '../../utils/request-context'
+import { getTenantId, getAuditUsername } from '../../utils/request-context'
 import type { CreatePositionInput, UpdatePositionInput } from './position.dto'
 
 export async function list(keyword?: string, status?: number) {
@@ -36,7 +36,7 @@ export async function create(input: CreatePositionInput) {
   })
   if (exists) throw new BizException(ErrorCode.POSITION_CODE_EXISTS, '岗位编码已存在')
   return prisma.position.create({
-    data: { ...input, tenantId, createBy: 'system' },
+    data: { ...input, tenantId, createBy: getAuditUsername() },
   })
 }
 
@@ -52,7 +52,7 @@ export async function update(id: number, input: UpdatePositionInput) {
   }
   return prisma.position.update({
     where: { id },
-    data: { ...input, updateBy: 'system' },
+    data: { ...input, updateBy: getAuditUsername() },
   })
 }
 
@@ -65,7 +65,7 @@ export async function toggleStatus(id: number) {
   const p = await getById(id)
   return prisma.position.update({
     where: { id },
-    data: { status: p.status === 1 ? 0 : 1, updateBy: 'system' },
+    data: { status: p.status === 1 ? 0 : 1, updateBy: getAuditUsername() },
   })
 }
 

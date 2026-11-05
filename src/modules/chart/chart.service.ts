@@ -9,7 +9,7 @@ import { parsePagination, paginate } from '../../utils/paginate'
 import { datasetService } from '../dataset/dataset.service'
 import logger from '../../utils/logger'
 import { CreateChartInput, UpdateChartInput } from './chart.dto'
-import { getTenantId, ensureTenantScope } from '../../utils/request-context'
+import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
 import { signUploadUrlsDeep } from '../../utils/upload-url'
 
@@ -69,7 +69,7 @@ export async function getById(id: number) {
 
 export async function create(input: CreateChartInput, creatorId: number) {
   const c = await prisma.chart.create({
-    data: { ...input, creatorId, createBy: 'system', tenantId: getTenantId() } as any,
+    data: { ...input, creatorId, createBy: getAuditUsername(), tenantId: getTenantId() } as any,
     include: commonInclude,
   })
   return signChartAssets(c)
@@ -79,7 +79,7 @@ export async function update(id: number, input: UpdateChartInput) {
   await getById(id)
   const c = await prisma.chart.update({
     where: { id },
-    data: { ...input, updateBy: 'system' } as any,
+    data: { ...input, updateBy: getAuditUsername() } as any,
     include: commonInclude,
   })
   return signChartAssets(c)

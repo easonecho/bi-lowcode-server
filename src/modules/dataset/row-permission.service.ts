@@ -16,7 +16,12 @@
 import { prisma } from '../../config/prisma'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
-import { getTenantId, getRequestContext, ensureTenantScope } from '../../utils/request-context'
+import {
+  getTenantId,
+  getRequestContext,
+  ensureTenantScope,
+  getAuditUsername,
+} from '../../utils/request-context'
 import { ensureDataScope } from '../../utils/data-scope'
 import { invalidateDatasetCache } from '../../utils/cache'
 import { buildMetaKey, cachedMetadata, invalidateDatasetMetadata } from '../../utils/metadata-cache'
@@ -112,7 +117,7 @@ export async function create(datasetId: number, input: RowPermissionInput) {
       enabled: input.enabled ?? true,
       priority: input.priority ?? 0,
       tenantId: getTenantId(),
-      createBy: getRequestContext()?.username || 'system',
+      createBy: getAuditUsername(),
     },
   })
   invalidateDatasetCache(ds.tenantId, datasetId)
@@ -136,7 +141,7 @@ export async function update(datasetId: number, ruleId: number, input: RowPermis
       conditions: input.conditions as any,
       enabled: input.enabled ?? true,
       priority: input.priority ?? 0,
-      updateBy: getRequestContext()?.username || 'system',
+      updateBy: getAuditUsername(),
     },
   })
   invalidateDatasetCache(ds.tenantId, datasetId)
@@ -151,7 +156,7 @@ export async function remove(datasetId: number, ruleId: number) {
   await assertRuleRecord(datasetId, ruleId)
   await prisma.rowPermission.update({
     where: { id: ruleId },
-    data: { deleted: true, updateBy: getRequestContext()?.username || 'system' },
+    data: { deleted: true, updateBy: getAuditUsername() },
   })
   invalidateDatasetCache(ds.tenantId, datasetId)
   invalidateDatasetMetadata(ds.tenantId, datasetId)

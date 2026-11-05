@@ -6,7 +6,7 @@
 import { prisma } from '../../config/prisma'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
-import { getTenantId, ensureTenantScope } from '../../utils/request-context'
+import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/request-context'
 import type { CreateDashboardGroupInput, UpdateDashboardGroupInput } from './dashboard-group.dto'
 
 export async function list() {
@@ -40,7 +40,7 @@ export async function create(input: CreateDashboardGroupInput, creatorId: number
   })
   if (exists) throw new BizException(ErrorCode.DASHBOARD_GROUP_NAME_EXISTS, '分组名称已存在')
   return prisma.dashboardGroup.create({
-    data: { ...input, creatorId, createBy: 'system', tenantId },
+    data: { ...input, creatorId, createBy: getAuditUsername(), tenantId },
   })
 }
 
@@ -48,7 +48,7 @@ export async function update(id: number, input: UpdateDashboardGroupInput) {
   await getById(id)
   return prisma.dashboardGroup.update({
     where: { id },
-    data: { ...input, updateBy: 'system' },
+    data: { ...input, updateBy: getAuditUsername() },
   })
 }
 

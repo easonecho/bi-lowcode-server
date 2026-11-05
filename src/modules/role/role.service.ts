@@ -8,7 +8,7 @@ import { parsePagination, paginate } from '../../utils/paginate'
 import logger from '../../utils/logger'
 import { prismaTransaction } from '../../utils/base-service'
 import { CreateRoleInput, UpdateRoleInput } from './role.dto'
-import { getTenantId, ensureTenantScope } from '../../utils/request-context'
+import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/request-context'
 import { getMenuIdsByRoleId, assignRoleMenus } from '../menu/menu.service'
 import { invalidateRolePermissionCache } from '../../utils/role-cache'
 
@@ -103,7 +103,7 @@ export async function create(input: CreateRoleInput) {
       permissions: (input.permissions as any) ?? [],
       dsType: input.dsType,
       tenantId,
-      createBy: 'system',
+      createBy: getAuditUsername(),
     },
   })
   logger.info({ id: record.id, code: input.code }, '创建角色')
@@ -126,7 +126,7 @@ export async function update(id: number, input: UpdateRoleInput) {
 
   const updated = await prisma.role.update({
     where: { id },
-    data: { ...input, updateBy: 'system' } as any,
+    data: { ...input, updateBy: getAuditUsername() } as any,
   })
   // 权限可能变更, 立即失效角色权限缓存
   invalidateRolePermissionCache(id)
