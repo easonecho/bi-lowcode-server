@@ -51,6 +51,8 @@ export const config = {
 
   // 指标端点开关 (GET /metrics, 默认开启)
   metricsEnabled: optional('METRICS_ENABLED', 'true').trim().toLowerCase() !== 'false',
+  // 指标端点访问令牌: 生产环境必须配置, 支持 Bearer / ?token=
+  metricsToken: optional('METRICS_TOKEN', '').trim(),
 
   // Redis 配置 (可选): 为空则限流/缓存/调度锁使用进程内实现
   redisUrl: optional('REDIS_URL', '').trim(),

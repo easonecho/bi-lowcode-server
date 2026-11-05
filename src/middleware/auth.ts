@@ -24,7 +24,8 @@ const publicPaths = [
   '/api', // API 根路径
   '/api/health/live', // 存活检查
   '/api/health/ready', // 就绪检查
-  '/metrics', // Prometheus 指标抓取端点
+  '/metrics', // Prometheus 指标抓取端点 (由端点自身校验 METRICS_TOKEN)
+  '/api/client-metrics/?', // 前端异常 / Web Vitals 上报 (公开, 按 IP 限流)
   '/api/public/dashboards/.+', // 公开看板分享访问
   '/uploads/.*', // 静态素材文件访问 (图片/视频/装饰)
 ]

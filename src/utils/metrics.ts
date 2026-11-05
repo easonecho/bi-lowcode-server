@@ -13,6 +13,7 @@
  *   bi_login_failures_total{code}                       登录失败次数
  *   bi_export_failures_total{type,format}               导出失败次数
  *   bi_scheduler_failures_total{job}                    调度任务失败次数
+ *   bi_client_errors_total{source,level}                前端异常上报次数
  *   bi_online_users                                     在线用户数 (gauge)
  *   bi_process_resident_memory_bytes 等                  进程资源 (gauge)
  * ============================================================================
@@ -48,6 +49,10 @@ const COUNTER_DEFS: Record<string, CounterDefinition> = {
   bi_scheduler_failures_total: {
     help: '定时调度失败总数',
     labelNames: ['job'],
+  },
+  bi_client_errors_total: {
+    help: '前端异常上报总数',
+    labelNames: ['source', 'level'],
   },
 }
 

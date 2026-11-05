@@ -54,6 +54,7 @@ import alertRoutes from './modules/alert/alert.routes'
 import reportRoutes from './modules/report/report.routes'
 import lineageRoutes from './modules/lineage/lineage.routes'
 import usageRoutes from './modules/usage/usage.routes'
+import clientMetricsRoutes from './modules/client-metrics/client-metrics.routes'
 import metricsRoutes from './modules/metrics/metrics.routes'
 import fs from 'fs'
 import path from 'path'
@@ -279,7 +280,10 @@ app.use(lineageRoutes.routes()).use(lineageRoutes.allowedMethods())
 // 使用分析 (看板打开埋点统计)
 app.use(usageRoutes.routes()).use(usageRoutes.allowedMethods())
 
-// Prometheus 指标端点 (GET /metrics, 无需认证)
+// 前端可观测性上报 (异常 / Web Vitals, 公开端点)
+app.use(clientMetricsRoutes.routes()).use(clientMetricsRoutes.allowedMethods())
+
+// Prometheus 指标端点 (GET /metrics, 生产环境需 METRICS_TOKEN)
 app.use(metricsRoutes.routes()).use(metricsRoutes.allowedMethods())
 
 // 14. 启动 Token 黑名单 GC 与在线用户快照同步
