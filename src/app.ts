@@ -34,6 +34,7 @@ import datasourceRoutes from './modules/datasource/datasource.routes'
 import datasetRoutes from './modules/dataset/dataset.routes'
 import dashboardRoutes from './modules/dashboard/dashboard.routes'
 import dashboardVersionRoutes from './modules/dashboard/dashboard-version.routes'
+import dashboardCommentRoutes from './modules/dashboard/dashboard-comment.routes'
 import dashboardGroupRoutes from './modules/dashboard/dashboard-group.routes'
 import dashboardTemplateRoutes from './modules/dashboard/dashboard-template.routes'
 import chartRoutes from './modules/chart/chart.routes'
@@ -255,6 +256,7 @@ app.use(datasourceRoutes.routes()).use(datasourceRoutes.allowedMethods())
 app.use(datasetRoutes.routes()).use(datasetRoutes.allowedMethods())
 app.use(dashboardRoutes.routes()).use(dashboardRoutes.allowedMethods())
 app.use(dashboardVersionRoutes.routes()).use(dashboardVersionRoutes.allowedMethods())
+app.use(dashboardCommentRoutes.routes()).use(dashboardCommentRoutes.allowedMethods())
 app.use(dashboardGroupRoutes.routes()).use(dashboardGroupRoutes.allowedMethods())
 app.use(dashboardTemplateRoutes.routes()).use(dashboardTemplateRoutes.allowedMethods())
 app.use(chartRoutes.routes()).use(chartRoutes.allowedMethods())

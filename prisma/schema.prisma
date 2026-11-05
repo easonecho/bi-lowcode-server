@@ -62,6 +62,7 @@ model User {
   alertRules          AlertRule[]          @relation("UserAlertRule")
   reportSubscriptions ReportSubscription[] @relation("UserReportSubscription")
   dashboardVersions   DashboardVersion[]   @relation("UserDashboardVersion")
+  dashboardComments   DashboardComment[]   @relation("UserDashboardComment")
 
   // 多角色关联 (P0: 用户-角色多对多)
   userRoles UserRole[]
@@ -356,6 +357,7 @@ model Dashboard {
   favorites           DashboardFavorite[]
   reportSubscriptions ReportSubscription[]
   versions            DashboardVersion[]
+  comments            DashboardComment[]
 
   @@index([creatorId])
   @@index([tenantId])
@@ -425,6 +427,36 @@ model DashboardVersion {
   @@index([deleted])
   @@index([tenantId, dashboardId])
   @@map("dashboard_versions")
+}
+
+/// 看板协作评论/注解: 可针对整个看板, 也可定位到画布中的某个组件
+model DashboardComment {
+  id          Int       @id @default(autoincrement())
+  dashboardId Int
+  dashboard   Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+  /// 画布组件 ID (layout.components[].id); null = 针对整个看板
+  componentId String?   @db.VarChar(100)
+  /// 评论内容 (纯文本, 最长 2000 字符)
+  content     String    @db.Text
+  /// 是否已解决 (评论线程状态)
+  resolved    Boolean   @default(false)
+  creatorId   Int
+  creator     User      @relation("UserDashboardComment", fields: [creatorId], references: [id])
+
+  // 审计 + 租户
+  tenantId  Int      @default(1)
+  createBy  String?  @db.VarChar(50)
+  updateBy  String?  @db.VarChar(50)
+  deleted   Boolean  @default(false) @map("del_flag")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([dashboardId])
+  @@index([creatorId])
+  @@index([tenantId])
+  @@index([dashboardId, deleted])
+  @@index([dashboardId, componentId])
+  @@map("dashboard_comments")
 }
 
 /// 看板使用事件 (使用分析埋点: 每次打开看板记录一条)

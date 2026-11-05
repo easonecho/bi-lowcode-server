@@ -92,6 +92,9 @@ export const ErrorCode = {
   // 看板版本 58xxx
   DASHBOARD_VERSION_NOT_FOUND: 58001,
   DASHBOARD_VERSION_EMPTY: 58002, // 看板暂无版本快照
+  // 看板协作评论 59xxx
+  DASHBOARD_COMMENT_NOT_FOUND: 59001,
+  DASHBOARD_COMMENT_FORBIDDEN: 59002, // 仅作者/管理员可修改或删除
 
   // 图表模块 6xxxx
   CHART_NOT_FOUND: 60001,
@@ -184,6 +187,8 @@ export const ErrorMessage: Record<number, string> = {
   [ErrorCode.REPORT_DELIVERY_NOT_FOUND]: '报表投递记录不存在',
   [ErrorCode.DASHBOARD_VERSION_NOT_FOUND]: '看板版本不存在',
   [ErrorCode.DASHBOARD_VERSION_EMPTY]: '看板暂无版本快照',
+  [ErrorCode.DASHBOARD_COMMENT_NOT_FOUND]: '评论不存在',
+  [ErrorCode.DASHBOARD_COMMENT_FORBIDDEN]: '只能修改或删除自己发表的评论',
 
   [ErrorCode.CHART_NOT_FOUND]: '图表不存在',
 
