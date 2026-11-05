@@ -35,6 +35,23 @@ vi.mock('../src/config/prisma', () => ({
     user: {
       findFirst: (...args: unknown[]) => findFirst(...args),
       update: (...args: unknown[]) => update(...args),
+      count: vi.fn().mockResolvedValue(0),
+    },
+    tenant: {
+      // 多租户: 创建用户前校验 maxUsers 配额
+      findUnique: vi.fn().mockResolvedValue({
+        id: 1,
+        code: 'default',
+        name: '默认租户',
+        status: 1,
+        deleted: false,
+        expiredAt: null,
+        maxUsers: null,
+      }),
+    },
+    role: {
+      // 多租户: 角色变更前校验角色属于当前租户
+      findFirst: vi.fn().mockResolvedValue({ id: 1 }),
     },
     userRole: {
       upsert: (...args: unknown[]) => userRoleUpsert(...args),

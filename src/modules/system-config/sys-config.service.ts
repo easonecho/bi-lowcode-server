@@ -66,7 +66,9 @@ export async function remove(id: number) {
 }
 
 export async function batchDelete(ids: number[]) {
-  return prisma.systemConfig.deleteMany({ where: { id: { in: ids } } })
+  return prisma.systemConfig.deleteMany({
+    where: { id: { in: ids }, tenantId: getTenantId() },
+  })
 }
 
 export const sysConfigService = {

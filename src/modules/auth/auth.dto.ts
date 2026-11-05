@@ -10,18 +10,20 @@ import { z } from 'zod'
 
 /**
  * 登录参数 schema
- * Body: { username, password }
+ * Body: { username, password, tenantCode? }
+ * tenantCode 用于多租户场景定位用户名所在租户; 单租户部署可省略
  */
 export const loginSchema = z.object({
   body: z.object({
     username: z.string().min(1, '用户名不能为空'),
     password: z.string().min(1, '密码不能为空'),
+    tenantCode: z.string().max(50).optional(),
   }),
 })
 
 /**
  * 注册参数 schema
- * Body: { username, password, email?, phone?, nickname? }
+ * Body: { username, password, email?, phone?, nickname?, tenantCode? }
  */
 export const registerSchema = z.object({
   body: z.object({
@@ -30,6 +32,7 @@ export const registerSchema = z.object({
     email: z.string().email('邮箱格式不正确').optional(),
     phone: z.string().optional(),
     nickname: z.string().optional(),
+    tenantCode: z.string().max(50).optional(),
   }),
 })
 

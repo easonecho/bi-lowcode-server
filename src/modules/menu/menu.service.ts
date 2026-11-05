@@ -9,6 +9,8 @@ import logger from '../../utils/logger'
 import { prismaTransaction } from '../../utils/base-service'
 import { CreateMenuInput, UpdateMenuInput } from './menu.dto'
 import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/request-context'
+import { getRoleInfo } from '../../utils/role-cache'
+import { ADMIN_ROLE_CODE } from '../../middleware/role'
 
 export interface MenuTreeNode {
   id: number
@@ -48,10 +50,17 @@ export async function list(q: { keyword?: string; status?: number }) {
   return list.map(toVO)
 }
 
+/** 是否为管理员角色 (按编码判定, 兼容每个租户内置角色 ID 不同的情况) */
+async function hasAdminRole(roleIds: number[]): Promise<boolean> {
+  const roles = await Promise.all(roleIds.map((id) => getRoleInfo(id)))
+  return roles.some((r) => !r.deleted && r.code === ADMIN_ROLE_CODE)
+}
+
 /** 获取当前角色可见的菜单树 (M/C 两级用于侧边栏 + 路由) */
 export async function getMenuTreeByRoleIds(roleIds: number[]): Promise<MenuTreeNode[]> {
   if (!roleIds || roleIds.length === 0) return []
   const tenantId = getTenantId()
+  const isAdmin = await hasAdminRole(roleIds)
 
   const rows = await prisma.menu.findMany({
     where: {
@@ -59,11 +68,7 @@ export async function getMenuTreeByRoleIds(roleIds: number[]): Promise<MenuTreeN
       tenantId,
       status: 1,
       menuType: { in: ['M', 'C'] }, // 目录+菜单, 按钮不进路由树
-      OR: [
-        // 超级管理员角色(内置ID=1) 直接见所有
-        roleIds.includes(1) ? {} : undefined,
-        { roleMenus: { some: { roleId: { in: roleIds } } } },
-      ].filter(Boolean) as any[],
+      ...(isAdmin ? {} : { roleMenus: { some: { roleId: { in: roleIds } } } }),
     },
     orderBy: [{ orderNum: 'asc' }, { id: 'asc' }],
   })
@@ -75,6 +80,7 @@ export async function getMenuTreeByRoleIds(roleIds: number[]): Promise<MenuTreeN
 export async function getPermsByRoleIds(roleIds: number[]): Promise<string[]> {
   if (!roleIds || roleIds.length === 0) return []
   const tenantId = getTenantId()
+  const isAdmin = await hasAdminRole(roleIds)
 
   const rows = await prisma.menu.findMany({
     where: {
@@ -82,10 +88,7 @@ export async function getPermsByRoleIds(roleIds: number[]): Promise<string[]> {
       tenantId,
       status: 1,
       perms: { not: null },
-      OR: [
-        roleIds.includes(1) ? {} : undefined,
-        { roleMenus: { some: { roleId: { in: roleIds } } } },
-      ].filter(Boolean) as any[],
+      ...(isAdmin ? {} : { roleMenus: { some: { roleId: { in: roleIds } } } }),
     },
     select: { perms: true },
   })
@@ -114,7 +117,7 @@ export async function getMenuIdsByRoleId(roleId: number): Promise<number[]> {
 
 /** 分配角色菜单 (先全删后插) */
 export async function assignRoleMenus(roleId: number, menuIds: number[]): Promise<void> {
-  ensureBuiltinRoleEditable(roleId)
+  await ensureBuiltinRoleEditable(roleId)
   await prismaTransaction(async (tx) => {
     await tx.roleMenu.deleteMany({ where: { roleId } })
     if (menuIds && menuIds.length > 0) {
@@ -125,9 +128,10 @@ export async function assignRoleMenus(roleId: number, menuIds: number[]): Promis
   logger.info({ roleId, count: menuIds?.length || 0 }, '分配角色菜单')
 }
 
-function ensureBuiltinRoleEditable(roleId: number) {
-  // 仅内置 ADMIN 角色禁止修改 (ID=1), 其他内置角色允许
-  if (roleId === 1) {
+async function ensureBuiltinRoleEditable(roleId: number) {
+  // 仅 ADMIN 角色禁止改菜单权限; 按编码判定, 避免多租户下 ID=1 的误判
+  const role = await getRoleInfo(roleId)
+  if (!role.deleted && role.code === ADMIN_ROLE_CODE) {
     throw new BizException(ErrorCode.ROLE_CANNOT_MODIFY_BUILTIN)
   }
 }

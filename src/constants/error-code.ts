@@ -35,6 +35,13 @@ export const ErrorCode = {
   ROLE_HAS_USERS: 21004,
   ROLE_CANNOT_MODIFY_BUILTIN: 21005,
 
+  // 租户模块 24xxx
+  TENANT_NOT_FOUND: 24001,
+  TENANT_DISABLED: 24002,
+  TENANT_CODE_EXISTS: 24003,
+  TENANT_REQUIRED: 24004,
+  TENANT_USER_LIMIT: 24005,
+
   // 部门模块 22xxx
   DEPT_NOT_FOUND: 22001,
   DEPT_NAME_EXISTS: 22002,
@@ -139,6 +146,12 @@ export const ErrorMessage: Record<number, string> = {
   [ErrorCode.ROLE_CODE_EXISTS]: '角色编码已存在',
   [ErrorCode.ROLE_HAS_USERS]: '该角色下存在用户，无法删除',
   [ErrorCode.ROLE_CANNOT_MODIFY_BUILTIN]: '内置角色不可修改或删除',
+
+  [ErrorCode.TENANT_NOT_FOUND]: '租户不存在',
+  [ErrorCode.TENANT_DISABLED]: '租户已停用或已到期',
+  [ErrorCode.TENANT_CODE_EXISTS]: '租户编码已存在',
+  [ErrorCode.TENANT_REQUIRED]: '用户名在多个租户中存在，请指定租户编码',
+  [ErrorCode.TENANT_USER_LIMIT]: '租户用户数已达上限',
 
   [ErrorCode.DEPT_NOT_FOUND]: '部门不存在',
   [ErrorCode.DEPT_NAME_EXISTS]: '部门名称已存在',

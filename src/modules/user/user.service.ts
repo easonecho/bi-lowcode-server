@@ -14,6 +14,7 @@ import { bumpAuthVersion } from '../../utils/auth-version'
 import { invalidateUserDatasetCache } from '../../utils/cache'
 import { invalidateUserMetadata } from '../../utils/metadata-cache'
 import { signUploadUrl } from '../../utils/upload-url'
+import { tenantService } from '../tenant/tenant.service'
 import { CreateUserInput, UpdateUserInput } from './user.dto'
 
 // 响应不含 password; 头像等上传资源转为签名 URL
@@ -105,10 +106,35 @@ export async function getById(id: number) {
   return toVO(u)
 }
 
+/** 校验角色属于当前租户, 阻止跨租户角色引用造成权限越界 */
+async function assertRoleInTenant(roleId: number, tenantId = getTenantId()): Promise<void> {
+  const role = await prisma.role.findFirst({
+    where: { id: roleId, tenantId, deleted: false },
+    select: { id: true },
+  })
+  if (!role) throw new BizException(ErrorCode.ROLE_NOT_FOUND)
+}
+
 /** 创建用户 (管理员接口) */
 export async function create(input: CreateUserInput, creatorId: number) {
-  const existing = await prisma.user.findUnique({ where: { username: input.username } })
+  const tenantId = getTenantId()
+  await tenantService.assertCanAddUser(tenantId)
+  const existing = await prisma.user.findFirst({
+    where: { tenantId, username: input.username },
+  })
   if (existing) throw new BizException(ErrorCode.USER_ALREADY_EXISTS)
+
+  // 未指定角色时使用当前租户的 USER 角色, 不再依赖全局 roleId=2
+  let roleId = input.roleId
+  if (!roleId) {
+    const defaultRole = await prisma.role.findFirst({
+      where: { tenantId, code: 'USER', deleted: false },
+      select: { id: true },
+    })
+    if (!defaultRole) throw BizException.forbidden('租户未初始化默认角色，请联系管理员')
+    roleId = defaultRole.id
+  }
+  await assertRoleInTenant(roleId, tenantId)
 
   const hashedPassword = await bcrypt.hash(input.password, 10)
 
@@ -120,25 +146,22 @@ export async function create(input: CreateUserInput, creatorId: number) {
       phone: input.phone,
       nickname: input.nickname,
       avatar: input.avatar,
-      roleId: input.roleId,
+      roleId,
       status: input.status,
-      tenantId: getTenantId(),
+      tenantId,
       createBy: getAuditUsername(),
     },
   })
-  if (input.roleId) {
-    await prisma.userRole
-      .create({ data: { userId: user.id, roleId: input.roleId } })
-      .catch((e: any) => {
-        if (e?.code !== 'P2002') throw e
-      })
-  }
+  await prisma.userRole.create({ data: { userId: user.id, roleId } }).catch((e: any) => {
+    if (e?.code !== 'P2002') throw e
+  })
   logger.info({ id: user.id, by: creatorId }, '创建用户')
   return toVO(user)
 }
 
 export async function update(id: number, input: UpdateUserInput) {
   await getById(id)
+  if (input.roleId !== undefined) await assertRoleInTenant(input.roleId)
   // 角色变更与编辑字段放在同一事务内, 同时清掉旧 UserRole, 避免历史角色继续生效
   const updated =
     input.roleId !== undefined
@@ -178,6 +201,7 @@ export async function remove(id: number, operatorUserId: number) {
 
 export async function changeRole(id: number, roleId: number) {
   await getById(id)
+  await assertRoleInTenant(roleId)
   // 事务内完成「移除旧角色 + 更新主角色 + 补齐新角色」, 避免残留旧 UserRole
   const u = await replaceUserRole(id, roleId)
   // 角色变更后旧 token 立即失效, 并清理该用户的权限缓存

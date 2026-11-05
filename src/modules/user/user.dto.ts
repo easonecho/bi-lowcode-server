@@ -19,7 +19,8 @@ export const createUserSchema = z.object({
     phone: z.string().max(20).optional(),
     nickname: z.string().max(50).optional(),
     avatar: z.string().max(500).optional(),
-    roleId: z.coerce.number().int().positive().optional().default(2),
+    // 不设全局默认 roleId: 未传时由 Service 按当前租户的 USER 角色解析
+    roleId: z.coerce.number().int().positive().optional(),
     status: z.coerce.number().int().min(0).max(1).optional().default(1),
   }),
 })

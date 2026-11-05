@@ -22,14 +22,23 @@ import { signUploadUrl } from '../../utils/upload-url'
 import { assertLoginAllowed, recordLoginFailure, resetLoginFailures } from '../../utils/login-guard'
 import { BizException } from '../../utils/biz-error'
 import { ErrorCode } from '../../constants/error-code'
+import { getTenantInfo, isTenantActive } from '../../utils/tenant-cache'
+import { tenantService } from '../tenant/tenant.service'
 import { LoginInput, RegisterInput } from './auth.dto'
 
 /** 用于用户不存在时做等时 bcrypt 比较, 避免通过响应耗时枚举账号 */
 const DUMMY_PASSWORD_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy'
 
-/** 登录失败计数标识: 用户名 + 客户端 IP, 避免仅按用户名锁定导致他人账号被恶意锁死 */
-function loginIdentifier(username: string, clientIp?: string): string {
-  return `${username.trim().toLowerCase()}|${clientIp || 'unknown'}`
+/**
+ * 登录失败计数标识: 租户编码 + 用户名 + 客户端 IP。
+ * 加入租户编码避免不同租户的同名用户互相锁定。
+ */
+function loginIdentifier(
+  tenantCode: string | undefined,
+  username: string,
+  clientIp?: string,
+): string {
+  return `${tenantCode?.trim().toLowerCase() || '-'}|${username.trim().toLowerCase()}|${clientIp || 'unknown'}`
 }
 
 /** 登录/注册返回的用户信息 (不含密码) */
@@ -92,17 +101,31 @@ async function collectRoleIds(userId: number, primaryRoleId: number): Promise<nu
  * (路由树与权限码不在此返回, 由 /api/menus/me/tree 与 /api/menus/me/perms 独立提供)
  */
 export async function login(data: LoginInput, clientIp?: string): Promise<LoginResult> {
-  const { username, password } = data
-  const identifier = loginIdentifier(username, clientIp)
+  const { username, password, tenantCode } = data
+  const identifier = loginIdentifier(tenantCode, username, clientIp)
 
   // 0. 登录失败锁定检查 (超过阈值直接拒绝, 不再查库/比对密码)
   await assertLoginAllowed(identifier)
 
-  // 1. 查找用户 (需要取密码用于校验)
-  const user = await prisma.user.findUnique({
-    where: { username },
+  // 1. 多租户: 指定租户编码时先定位并校验租户可用性
+  let tenantId: number | undefined
+  if (tenantCode) {
+    tenantId = (await tenantService.resolveActiveTenantByCode(tenantCode)).id
+  }
+
+  // 2. 查找用户 (需要取密码用于校验)。用户名现为租户内唯一:
+  //    - 指定租户: 直接取该租户下用户
+  //    - 未指定租户: 若同名用户分布在多个租户, 要求客户端补充租户编码
+  const candidates = await prisma.user.findMany({
+    where: { username, ...(tenantId ? { tenantId } : {}) },
     include: { role: true },
+    orderBy: { id: 'asc' },
+    take: tenantId ? 1 : 2,
   })
+  if (candidates.length > 1) {
+    throw new BizException(ErrorCode.TENANT_REQUIRED)
+  }
+  const user = candidates[0]
 
   // 用户不存在: 做等时比较后统一返回"用户名或密码错误", 不暴露具体原因
   if (!user) {
@@ -123,6 +146,12 @@ export async function login(data: LoginInput, clientIp?: string): Promise<LoginR
   if (!isPasswordValid) {
     await recordLoginFailure(identifier)
     throw new BizException(ErrorCode.USER_PASSWORD_ERROR)
+  }
+
+  // 密码正确后再校验租户状态, 避免未通过认证就暴露租户是否存在
+  const tenant = await getTenantInfo(user.tenantId)
+  if (!isTenantActive(tenant)) {
+    throw new BizException(ErrorCode.TENANT_DISABLED)
   }
 
   // 登录成功: 清空失败计数
@@ -167,23 +196,39 @@ export async function login(data: LoginInput, clientIp?: string): Promise<LoginR
  * 流程: 检查用户名是否存在 → bcrypt 加密密码 → 创建用户(roleId=2) → 生成 JWT → 返回 { token, user }
  */
 export async function register(data: RegisterInput): Promise<RegisterResult> {
-  const { username, password, email, phone, nickname } = data
+  const { username, password, email, phone, nickname, tenantCode } = data
 
   // 0. 注册开关: 生产环境默认关闭, 避免公开注册绕过管理员审批
   if (!config.allowRegistration) {
     throw BizException.forbidden('注册功能未开放，请联系管理员')
   }
 
-  // 1. 检查用户名是否已存在
-  const existing = await prisma.user.findUnique({ where: { username } })
+  // 1. 定位租户 (未指定时落到默认租户, 保持单租户部署行为不变)
+  const tenant = await tenantService.resolveActiveTenantByCode(tenantCode || 'default')
+
+  // 1.1 用户配额校验
+  await tenantService.assertCanAddUser(tenant.id)
+
+  // 2. 检查用户名在当前租户内是否已存在
+  const existing = await prisma.user.findFirst({
+    where: { tenantId: tenant.id, username },
+  })
   if (existing) {
     throw new BizException(ErrorCode.USER_ALREADY_EXISTS)
   }
 
-  // 2. 加密密码 (bcrypt)
+  // 3. 解析当前租户的默认角色 (按编码查找, 不再硬编码 roleId=2)
+  const defaultRole = await prisma.role.findFirst({
+    where: { tenantId: tenant.id, code: 'USER', deleted: false },
+  })
+  if (!defaultRole) {
+    throw BizException.forbidden('租户未初始化默认角色，请联系管理员')
+  }
+
+  // 4. 加密密码 (bcrypt)
   const hashedPassword = await bcrypt.hash(password, 10)
 
-  // 3. 创建用户 (默认角色: 普通用户 roleId=2)
+  // 5. 创建用户 (角色/租户均从上下文解析)
   const user = await prisma.user.create({
     data: {
       username,
@@ -191,7 +236,8 @@ export async function register(data: RegisterInput): Promise<RegisterResult> {
       email,
       phone,
       nickname: nickname || username,
-      roleId: 2,
+      roleId: defaultRole.id,
+      tenantId: tenant.id,
       createBy: username,
     },
     select: {
@@ -210,21 +256,18 @@ export async function register(data: RegisterInput): Promise<RegisterResult> {
   })
 
   // 创建用户-角色关联 (P0: 多角色支持)
-  const defaultRole = await prisma.role.findUnique({ where: { code: 'USER' } })
-  if (defaultRole) {
-    await prisma.userRole
-      .create({ data: { userId: user.id, roleId: defaultRole.id } })
-      .catch((e: any) => {
-        if (e?.code !== 'P2002') throw e
-      })
-  }
+  await prisma.userRole
+    .create({ data: { userId: user.id, roleId: defaultRole.id } })
+    .catch((e: any) => {
+      if (e?.code !== 'P2002') throw e
+    })
 
-  // 4. 生成双 Token
+  // 6. 生成双 Token
   const pair = generateTokenPair({
     userId: user.id,
     username: user.username,
     roleId: user.roleId,
-    tenantId: (user as any).tenantId || 1,
+    tenantId: tenant.id,
     tokenVersion: 0,
   })
 
@@ -305,6 +348,12 @@ export async function refreshToken(refresh: string): Promise<RefreshResult> {
   // 租户一致性校验
   if (user.tenantId !== payload.tenantId) {
     throw BizException.unauthorized('Token 与账号租户不匹配，请重新登录')
+  }
+
+  // 租户状态校验: 刷新接口是公开路由, 必须在此拦截已停用/过期租户续期
+  const tenant = await getTenantInfo(user.tenantId)
+  if (!isTenantActive(tenant)) {
+    throw BizException.unauthorized('租户已停用或已到期，请重新登录')
   }
 
   // 令牌版本校验: 改密/禁用/改角色后 refresh token 同样失效

@@ -30,6 +30,16 @@ async function main() {
   console.log('开始创建种子数据...\n')
 
   // ===========================================================================
+  // 0. 创建默认租户 (多租户完整化)
+  // ===========================================================================
+  const defaultTenant = await prisma.tenant.upsert({
+    where: { code: 'default' },
+    update: { name: '默认租户', status: 1, deleted: false },
+    create: { code: 'default', name: '默认租户', status: 1, createBy: 'system' },
+  })
+  console.log(`0. 默认租户: ${defaultTenant.name} (ID: ${defaultTenant.id})`)
+
+  // ===========================================================================
   // 1. 创建部门 (P1 新增)
   // ===========================================================================
   console.log('1. 创建部门...')
@@ -55,7 +65,7 @@ async function main() {
   // ===========================================================================
   console.log('\n2. 创建角色...')
   const adminRole = await prisma.role.upsert({
-    where: { code: 'ADMIN' },
+    where: { tenantId_code_deleted: { tenantId: 1, code: 'ADMIN', deleted: false } },
     update: { deleted: false, permissions: ['*'] as any, dsType: 'all' },
     create: {
       name: '系统管理员',
@@ -68,7 +78,7 @@ async function main() {
   })
 
   const defaultUserRole = await prisma.role.upsert({
-    where: { code: 'USER' },
+    where: { tenantId_code_deleted: { tenantId: 1, code: 'USER', deleted: false } },
     update: {
       deleted: false,
       permissions: [
@@ -103,7 +113,7 @@ async function main() {
   })
 
   const viewerRole = await prisma.role.upsert({
-    where: { code: 'VIEWER' },
+    where: { tenantId_code_deleted: { tenantId: 1, code: 'VIEWER', deleted: false } },
     update: { deleted: false, permissions: ['dashboard:view'] as any, dsType: 'all' },
     create: {
       name: '访客',
@@ -127,7 +137,7 @@ async function main() {
   const userPassword = await bcrypt.hash('user123', 10)
 
   const admin = await prisma.user.upsert({
-    where: { username: 'admin' },
+    where: { tenantId_username_deleted: { tenantId: 1, username: 'admin', deleted: false } },
     update: { deleted: false, deptId: techDept.id, tenantId: 1 },
     create: {
       username: 'admin',
@@ -142,7 +152,7 @@ async function main() {
   })
 
   const user = await prisma.user.upsert({
-    where: { username: 'user' },
+    where: { tenantId_username_deleted: { tenantId: 1, username: 'user', deleted: false } },
     update: { deleted: false, deptId: bizDept.id, tenantId: 1 },
     create: {
       username: 'user',
@@ -386,10 +396,10 @@ async function main() {
   console.log('\n9. 创建数据字典...')
 
   async function ensureDict(type: string, name: string, description: string) {
-    let d = await prisma.dict.findUnique({ where: { type } })
+    let d = await prisma.dict.findFirst({ where: { type, tenantId: defaultTenant.id } })
     if (!d) {
       d = await prisma.dict.create({
-        data: { type, name, description, status: 1 },
+        data: { type, name, description, status: 1, tenantId: defaultTenant.id },
       })
     }
     return d
@@ -724,6 +734,50 @@ async function main() {
       menuType: 'C',
       icon: 'TrendCharts',
       perms: 'system:usage:view',
+    },
+    {
+      id: 108,
+      name: '租户管理',
+      parentId: 0,
+      orderNum: 17,
+      path: '/system/tenants',
+      component: 'system/tenants',
+      menuType: 'C',
+      icon: 'OfficeBuilding',
+      perms: 'system:tenant:list',
+    },
+    {
+      id: 1081,
+      name: '租户查询',
+      parentId: 108,
+      orderNum: 1,
+      path: null,
+      component: null,
+      menuType: 'F',
+      icon: '#',
+      perms: 'system:tenant:view',
+    },
+    {
+      id: 1082,
+      name: '租户新增',
+      parentId: 108,
+      orderNum: 2,
+      path: null,
+      component: null,
+      menuType: 'F',
+      icon: '#',
+      perms: 'system:tenant:add',
+    },
+    {
+      id: 1083,
+      name: '租户编辑',
+      parentId: 108,
+      orderNum: 3,
+      path: null,
+      component: null,
+      menuType: 'F',
+      icon: '#',
+      perms: 'system:tenant:edit',
     },
   ]
 

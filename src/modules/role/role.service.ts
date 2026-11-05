@@ -12,8 +12,9 @@ import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/re
 import { getMenuIdsByRoleId, assignRoleMenus } from '../menu/menu.service'
 import { invalidateRolePermissionCache } from '../../utils/role-cache'
 
-// 内置角色 ID (1=超级管理员, 2=普通用户, 3=访客) - 不可修改/删除
-const BUILTIN_ROLE_IDS = new Set([1, 2, 3])
+// 内置角色编码 (ADMIN=超级管理员, USER=普通用户, VIEWER=访客) - 不可修改/删除
+// 改为按编码判定: 多租户下每个租户的内置角色 ID 各不相同, 硬编码 ID 会误伤其他租户
+const BUILTIN_ROLE_CODES = new Set(['ADMIN', 'USER', 'VIEWER'])
 
 function toVO(r: any) {
   return r
@@ -111,10 +112,10 @@ export async function create(input: CreateRoleInput) {
 }
 
 export async function update(id: number, input: UpdateRoleInput) {
-  if (BUILTIN_ROLE_IDS.has(id)) {
+  const existing = await getById(id)
+  if (BUILTIN_ROLE_CODES.has(existing.code)) {
     throw new BizException(ErrorCode.ROLE_CANNOT_MODIFY_BUILTIN)
   }
-  const existing = await getById(id)
   const tenantId = getTenantId()
 
   if (input.name && input.name !== existing.name) {
@@ -135,9 +136,6 @@ export async function update(id: number, input: UpdateRoleInput) {
 }
 
 export async function remove(id: number) {
-  if (BUILTIN_ROLE_IDS.has(id)) {
-    throw new BizException(ErrorCode.ROLE_CANNOT_MODIFY_BUILTIN)
-  }
   await prismaTransaction(async (tx) => {
     const r = await tx.role.findUnique({
       where: { id },
@@ -145,6 +143,9 @@ export async function remove(id: number) {
     })
     if (!r) throw BizException.notFound(ErrorCode.ROLE_NOT_FOUND)
     ensureTenantScope(r)
+    if (BUILTIN_ROLE_CODES.has(r.code)) {
+      throw new BizException(ErrorCode.ROLE_CANNOT_MODIFY_BUILTIN)
+    }
     if ((r._count.users ?? 0) > 0 || (r._count.userRoles ?? 0) > 0) {
       throw new BizException(ErrorCode.ROLE_HAS_USERS)
     }

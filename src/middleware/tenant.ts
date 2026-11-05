@@ -13,6 +13,7 @@
 import { Context, Next } from 'koa'
 import { runWithContext } from '../utils/request-context'
 import { getRoleInfo } from '../utils/role-cache'
+import { getTenantInfo, isTenantActive } from '../utils/tenant-cache'
 import type { JwtPayload } from '../utils/jwt'
 
 /**
@@ -40,6 +41,14 @@ export async function tenantContext(ctx: Context, next: Next): Promise<void> {
   if (role.deleted) {
     ctx.status = 403
     ctx.body = { code: 403, message: '账号所属角色已被禁用，请联系管理员', data: undefined }
+    return
+  }
+
+  // fail-closed: 租户不存在/已删除/已停用/已到期时, 旧 Token 也不能继续访问
+  const tenant = await getTenantInfo(user.tenantId)
+  if (!isTenantActive(tenant)) {
+    ctx.status = 403
+    ctx.body = { code: 403, message: '租户已停用或已到期，请联系管理员', data: undefined }
     return
   }
 

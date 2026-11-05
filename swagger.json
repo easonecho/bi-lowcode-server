@@ -4054,6 +4054,97 @@
         ]
       }
     },
+    "/api/tenants": {
+      "get": {
+        "description": "由路由扫描自动收录；请求体 / 响应结构尚未补充文档，接入时可参考 DTO 定义。",
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "GET /api/tenants",
+        "tags": [
+          "tenant"
+        ]
+      },
+      "post": {
+        "description": "由路由扫描自动收录；请求体 / 响应结构尚未补充文档，接入时可参考 DTO 定义。",
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "POST /api/tenants",
+        "tags": [
+          "tenant"
+        ]
+      }
+    },
+    "/api/tenants/current": {
+      "get": {
+        "description": "由路由扫描自动收录；请求体 / 响应结构尚未补充文档，接入时可参考 DTO 定义。",
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "GET /api/tenants/current",
+        "tags": [
+          "tenant"
+        ]
+      }
+    },
+    "/api/tenants/{id}": {
+      "get": {
+        "description": "由路由扫描自动收录；请求体 / 响应结构尚未补充文档，接入时可参考 DTO 定义。",
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "GET /api/tenants/{id}",
+        "tags": [
+          "tenant"
+        ]
+      },
+      "put": {
+        "description": "由路由扫描自动收录；请求体 / 响应结构尚未补充文档，接入时可参考 DTO 定义。",
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "PUT /api/tenants/{id}",
+        "tags": [
+          "tenant"
+        ]
+      }
+    },
     "/api/usage/overview": {
       "get": {
         "description": "由路由扫描自动收录；请求体 / 响应结构尚未补充文档，接入时可参考 DTO 定义。",

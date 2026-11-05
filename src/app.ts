@@ -27,6 +27,7 @@ import { verifyUploadSignature } from './utils/upload-url'
 
 // 导入路由模块
 import authRoutes from './modules/auth/auth.routes'
+import tenantRoutes from './modules/tenant/tenant.routes'
 import userRoutes from './modules/user/user.routes'
 import roleRoutes from './modules/role/role.routes'
 import departmentRoutes from './modules/department/department.routes'
@@ -249,6 +250,7 @@ app.use(operationLogger)
  * 注册路由模块
  */
 app.use(authRoutes.routes()).use(authRoutes.allowedMethods())
+app.use(tenantRoutes.routes()).use(tenantRoutes.allowedMethods())
 app.use(userRoutes.routes()).use(userRoutes.allowedMethods())
 app.use(roleRoutes.routes()).use(roleRoutes.allowedMethods())
 app.use(departmentRoutes.routes()).use(departmentRoutes.allowedMethods())

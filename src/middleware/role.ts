@@ -19,6 +19,9 @@ import { getRoleInfo, type RoleInfo } from '../utils/role-cache'
 /** 管理员角色编码 (种子数据固定为 ADMIN, 不再依赖自增 ID) */
 export const ADMIN_ROLE_CODE = 'ADMIN'
 
+/** 平台租户 ID: 只有平台租户的管理员可以创建/管理其他租户 */
+export const PLATFORM_TENANT_ID = 1
+
 /** 兼容旧代码的角色 ID 常量 (新代码请使用 ADMIN_ROLE_CODE / 权限码) */
 export const RoleId = {
   ADMIN: 1,
@@ -29,6 +32,7 @@ type UserLike = {
   userId: number
   roleId: number
   roleIds?: number[]
+  tenantId?: number
 }
 
 /** 读取用户全部角色信息 (JWT 中的 roleIds 已包含主角色, 这里再做去重兜底) */
@@ -77,6 +81,26 @@ export async function requireAdmin(ctx: Context, next: Next): Promise<void> {
   const roles = await loadUserRoles(user)
   if (!isAdmin(roles)) {
     throw BizException.forbidden('仅管理员可访问')
+  }
+
+  await next()
+}
+
+/**
+ * 平台管理员: 平台租户内的管理员才可创建/管理其他租户。
+ * 普通租户的管理员只能管理本租户内的用户/角色/资源, 防止越权开通租户。
+ */
+export async function requirePlatformAdmin(ctx: Context, next: Next): Promise<void> {
+  const user = ctx.state?.user as UserLike | undefined
+  if (!user) {
+    throw BizException.unauthorized()
+  }
+  const roles = await loadUserRoles(user)
+  if (!isAdmin(roles)) {
+    throw BizException.forbidden('仅管理员可访问')
+  }
+  if (user.tenantId !== PLATFORM_TENANT_ID) {
+    throw BizException.forbidden('仅平台租户管理员可管理租户')
   }
 
   await next()

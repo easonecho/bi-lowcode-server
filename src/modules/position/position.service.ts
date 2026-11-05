@@ -24,15 +24,15 @@ export async function list(keyword?: string, status?: number) {
 }
 
 export async function getById(id: number) {
-  const p = await prisma.position.findUnique({ where: { id } })
+  const p = await prisma.position.findFirst({ where: { id, tenantId: getTenantId() } })
   if (!p) throw new BizException(ErrorCode.POSITION_NOT_FOUND, '岗位不存在')
   return p
 }
 
 export async function create(input: CreatePositionInput) {
   const tenantId = getTenantId()
-  const exists = await prisma.position.findUnique({
-    where: { code: input.code },
+  const exists = await prisma.position.findFirst({
+    where: { code: input.code, tenantId },
   })
   if (exists) throw new BizException(ErrorCode.POSITION_CODE_EXISTS, '岗位编码已存在')
   return prisma.position.create({
@@ -43,8 +43,8 @@ export async function create(input: CreatePositionInput) {
 export async function update(id: number, input: UpdatePositionInput) {
   await getById(id)
   if (input.code) {
-    const dup = await prisma.position.findUnique({
-      where: { code: input.code },
+    const dup = await prisma.position.findFirst({
+      where: { code: input.code, tenantId: getTenantId() },
     })
     if (dup && dup.id !== id) {
       throw new BizException(ErrorCode.POSITION_CODE_EXISTS, '岗位编码已存在')
