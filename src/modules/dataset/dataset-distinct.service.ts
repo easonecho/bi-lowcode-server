@@ -150,6 +150,33 @@ export function normalizeDistinctValues(
   }
 }
 
+/**
+ * 文件/抽取数据集的级联筛选:
+ * 将 params 中与展示列同名的值按等值过滤 (多选以逗号分隔), 用于父筛选器缩小子筛选器候选值。
+ * SQL 数据集由 SQL 占位符自行处理, 不走这里。
+ */
+export function filterMaterializedRowsByParams(
+  rows: Record<string, unknown>[],
+  columns: string[],
+  params?: ParamValues,
+): Record<string, unknown>[] {
+  if (!params) return rows
+  const entries = Object.entries(params).filter(
+    ([key, val]) => val !== null && val !== undefined && val !== '' && columns.includes(key),
+  )
+  if (entries.length === 0) return rows
+  return rows.filter((row) =>
+    entries.every(([key, val]) => {
+      const allowed = String(val)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const actual = row[key]
+      return actual !== null && actual !== undefined && allowed.includes(String(actual))
+    }),
+  )
+}
+
 /** 文件数据集 / 抽取快照的候选值 */
 async function distinctFromMaterialized(args: {
   datasetId: number
@@ -198,8 +225,9 @@ async function distinctFromMaterialized(args: {
     rawRows,
   })
 
+  const cascadedRows = filterMaterializedRowsByParams(base.rows, base.columns, args.params)
   const normalized = normalizeDistinctValues(
-    base.rows.map((row) => row[args.displayField]),
+    cascadedRows.map((row) => row[args.displayField]),
     { limit: args.limit, search: args.search },
   )
   return {

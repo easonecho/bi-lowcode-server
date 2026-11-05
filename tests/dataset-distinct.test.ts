@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildDistinctSql,
   clampDistinctLimit,
+  filterMaterializedRowsByParams,
   normalizeDistinctValues,
   resolveDistinctField,
 } from '../src/modules/dataset/dataset-distinct.service'
@@ -82,6 +83,30 @@ describe('buildDistinctSql', () => {
     })
     expect(sql).toContain('CAST(`region` AS CHAR) LIKE ?')
     expect(values).toEqual(['%100\\%\\_a%'])
+  })
+})
+
+describe('filterMaterializedRowsByParams', () => {
+  const rows = [
+    { region: '华东', city: '上海' },
+    { region: '华东', city: '杭州' },
+    { region: '华南', city: '深圳' },
+  ]
+  const columns = ['region', 'city']
+
+  it('按父筛选器字段等值过滤', () => {
+    expect(filterMaterializedRowsByParams(rows, columns, { region: '华东' })).toEqual([
+      { region: '华东', city: '上海' },
+      { region: '华东', city: '杭州' },
+    ])
+  })
+
+  it('多选值按逗号拆分匹配', () => {
+    expect(filterMaterializedRowsByParams(rows, columns, { region: '华东,华南' })).toHaveLength(3)
+  })
+
+  it('忽略与列名不匹配的参数', () => {
+    expect(filterMaterializedRowsByParams(rows, columns, { unknown: 'x', region: '' })).toEqual(rows)
   })
 })
 
