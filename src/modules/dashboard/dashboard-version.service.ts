@@ -17,6 +17,10 @@ import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/re
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
 import logger from '../../utils/logger'
 import { signUploadUrl, signUploadUrlsDeep } from '../../utils/upload-url'
+import {
+  getDashboardVersionRetentionCount,
+  selectVersionsToPrune,
+} from '../../utils/version-retention'
 import type { CreateVersionInput } from './dashboard-version.dto'
 
 /** 对版本快照 / 看板输出中的上传地址签名 (只影响响应, 不写回数据库) */
@@ -91,6 +95,34 @@ async function getVersionOrThrow(dashboardId: number, versionId: number) {
   return version
 }
 
+/**
+ * 按份数上限清理旧版本 (硬删除, 避免快照长期占用存储)
+ * - 仅清理未删除版本, 软删除记录交由每日归档按时间清理
+ * - 清理失败只记录日志, 不影响保存/恢复主流程
+ */
+async function pruneVersions(dashboardId: number, keepIds: number[] = []): Promise<number> {
+  const maxCount = getDashboardVersionRetentionCount()
+  if (maxCount <= 0) return 0
+  try {
+    const versions = await prisma.dashboardVersion.findMany({
+      where: { dashboardId, deleted: false },
+      orderBy: { versionNo: 'desc' },
+      select: { id: true },
+    })
+    const ids = selectVersionsToPrune(versions, { maxCount, keepIds })
+    if (ids.length === 0) return 0
+    const { count } = await prisma.dashboardVersion.deleteMany({ where: { id: { in: ids } } })
+    logger.info({ dashboardId, deleted: count, maxCount }, '看板版本保留策略清理完成')
+    return count
+  } catch (e) {
+    logger.warn(
+      { dashboardId, reason: e instanceof Error ? e.message : String(e), err: e },
+      '看板版本保留策略清理失败',
+    )
+    return 0
+  }
+}
+
 /** 版本列表 (分页) */
 export async function listVersions(
   dashboardId: number,
@@ -155,7 +187,8 @@ export async function createVersion(
       },
     })
   })
-  logger.info({ dashboardId, versionNo: version.versionNo }, '保存看板版本')
+  const pruned = await pruneVersions(dashboardId)
+  logger.info({ dashboardId, versionNo: version.versionNo, pruned }, '保存看板版本')
   return signVersionAssets(version)
 }
 
@@ -205,8 +238,15 @@ export async function restoreVersion(dashboardId: number, versionId: number, cre
     return { backupVersionNo: backup.versionNo, dashboard: updated }
   })
 
+  // 目标版本可能因保留策略被清理, 需显式保护
+  const pruned = await pruneVersions(dashboardId, [versionId])
   logger.info(
-    { dashboardId, versionNo: version.versionNo, backupVersionNo: result.backupVersionNo },
+    {
+      dashboardId,
+      versionNo: version.versionNo,
+      backupVersionNo: result.backupVersionNo,
+      pruned,
+    },
     '恢复看板版本',
   )
   return { ...result, dashboard: signVersionAssets(result.dashboard) }

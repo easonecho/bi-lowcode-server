@@ -4,7 +4,8 @@
  * ============================================================================
  * operation_logs / usage_events / dashboard_versions 是只增不删的表, 长期运行
  * 会无限膨胀。这里按"保留期 (TTL)"做每日分批删除:
- *   - 保留天数可通过环境变量配置 (默认 operation_logs 180 天, 其余 365 天)
+ *   - 保留天数可通过环境变量配置 (默认 operation_logs 180 天, usage_events 365 天,
+ *     dashboard_versions 90 天)
  *   - 分批删除, 避免一次性大事务锁表 / 长事务
  *   - 仅做时间维度清理, 不改动任何业务字段与业务行为
  *
@@ -31,7 +32,7 @@ export interface ArchiveTablePlan {
 export const DEFAULT_RETENTION_DAYS: Record<ArchiveTable, number> = {
   operationLogs: 180,
   usageEvents: 365,
-  dashboardVersions: 365,
+  dashboardVersions: 90,
 }
 
 /** 各表数据库表名 */

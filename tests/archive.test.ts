@@ -68,7 +68,7 @@ describe('buildArchivePlan', () => {
       batchSize: 1000,
     })
     expect(plan[1].retentionDays).toBe(365)
-    expect(plan[2].retentionDays).toBe(365)
+    expect(plan[2].retentionDays).toBe(90)
   })
 
   it('环境变量可覆盖保留天数与批大小', () => {
