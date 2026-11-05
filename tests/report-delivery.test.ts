@@ -13,6 +13,7 @@ import {
   sendEmailReport,
   sendWecomReport,
   truncateUtf8,
+  withDeliveryRetry,
   type ReportSummary,
 } from '../src/utils/report-delivery'
 
@@ -262,7 +263,11 @@ describe('sendEmailReport', () => {
 
   it('缺少 SMTP 配置时返回明确提示', async () => {
     const result = await sendEmailReport({ recipients: 'ok@example.com', summary: buildSummary() })
-    expect(result).toEqual({ ok: false, message: '未配置 SMTP 邮件服务（SMTP_HOST / SMTP_FROM）' })
+    expect(result).toEqual({
+      ok: false,
+      retryable: false,
+      message: '未配置 SMTP 邮件服务（SMTP_HOST / SMTP_FROM）',
+    })
     expect(sendMailMock).not.toHaveBeenCalled()
   })
 
@@ -281,6 +286,7 @@ describe('sendEmailReport', () => {
       subject: string
       text: string
       html: string
+      attachments?: { filename: string; content: Buffer }[]
     }
     expect(mail.from).toBe('BI 报表 <bi@example.com>')
     expect(mail.to).toBe('a@example.com, b@example.com')
@@ -289,12 +295,28 @@ describe('sendEmailReport', () => {
     expect(mail.html).toContain('销售趋势')
   })
 
+  it('携带 PDF 附件时透传附件并提示', async () => {
+    setSmtpEnv()
+    const content = Buffer.from('%PDF-1.3')
+    const result = await sendEmailReport({
+      recipients: 'ok@example.com',
+      summary: buildSummary(),
+      attachments: [{ filename: '销售看板-20261105.pdf', content }],
+    })
+
+    expect(result).toEqual({ ok: true, message: '邮件已发送至 1 个收件人（含附件）' })
+    const mail = sendMailMock.mock.calls[0][0] as {
+      attachments?: { filename: string; content: Buffer }[]
+    }
+    expect(mail.attachments).toEqual([{ filename: '销售看板-20261105.pdf', content }])
+  })
+
   it('发送异常转为失败结果', async () => {
     setSmtpEnv()
     sendMailMock.mockRejectedValueOnce(new Error('smtp down'))
 
     const result = await sendEmailReport({ recipients: 'ok@example.com', summary: buildSummary() })
-    expect(result).toEqual({ ok: false, message: '邮件发送失败: smtp down' })
+    expect(result).toEqual({ ok: false, retryable: true, message: '邮件发送失败: smtp down' })
   })
 })
 
@@ -326,6 +348,7 @@ describe('sendWecomReport', () => {
     const result = await sendWecomReport(url, buildSummary())
     expect(result).toEqual({
       ok: false,
+      retryable: true,
       message: '企业微信机器人推送失败: invalid webhook url',
     })
   })
@@ -340,7 +363,55 @@ describe('sendWecomReport', () => {
   it('投递失败返回失败结果', async () => {
     sendJsonMock.mockResolvedValueOnce(false)
     const result = await sendWecomReport(url, buildSummary())
-    expect(result).toEqual({ ok: false, message: '企业微信机器人推送失败' })
+    expect(result).toEqual({ ok: false, retryable: true, message: '企业微信机器人推送失败' })
+  })
+})
+
+describe('withDeliveryRetry', () => {
+  it('可重试失败按指数退避重试后成功', async () => {
+    let calls = 0
+    const sleeps: number[] = []
+    const result = await withDeliveryRetry(
+      async () => {
+        calls += 1
+        return calls < 3
+          ? { ok: false, retryable: true, message: 'network error' }
+          : { ok: true, message: 'ok' }
+      },
+      { attempts: 3, delayMs: 100, sleep: async (ms) => sleeps.push(ms) },
+    )
+
+    expect(result).toEqual({ ok: true, message: 'ok', attempts: 3 })
+    expect(sleeps).toEqual([100, 200])
+  })
+
+  it('永久性失败不重试', async () => {
+    let calls = 0
+    const result = await withDeliveryRetry(
+      async () => {
+        calls += 1
+        return { ok: false, retryable: false, message: 'config missing' }
+      },
+      { attempts: 3, delayMs: 0 },
+    )
+
+    expect(calls).toBe(1)
+    expect(result).toEqual({ ok: false, retryable: false, message: 'config missing', attempts: 1 })
+  })
+
+  it('重试耗尽后返回最后一次结果', async () => {
+    let calls = 0
+    const result = await withDeliveryRetry(
+      async () => {
+        calls += 1
+        return { ok: false, retryable: true, message: 'still down' }
+      },
+      { attempts: 3, delayMs: 0 },
+    )
+
+    expect(calls).toBe(3)
+    expect(result.ok).toBe(false)
+    expect(result.attempts).toBe(3)
   })
 })
 

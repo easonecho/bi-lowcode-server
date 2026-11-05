@@ -32,8 +32,9 @@ COPY --chown=node:node --from=builder /app/dist ./dist
 COPY --chown=node:node --from=builder /app/prisma ./prisma
 COPY --chown=node:node --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 
-# 素材目录需可写；以非 root 用户运行
-RUN mkdir -p /app/uploads && chown -R node:node /app/uploads
+# 中文字体供报表 PDF 附件使用；素材目录需可写；以非 root 用户运行
+RUN apk add --no-cache font-noto-cjk \
+  && mkdir -p /app/uploads && chown -R node:node /app/uploads
 USER node
 
 EXPOSE 3000

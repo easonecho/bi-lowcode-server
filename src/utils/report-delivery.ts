@@ -35,6 +35,28 @@ export interface ReportSummary {
 export interface DeliveryResult {
   ok: boolean
   message: string
+  /** false 表示配置/地址类永久性错误, 无需重试; true/缺省表示可重试 */
+  retryable?: boolean
+}
+
+/**
+ * 投递失败重试: 仅对 retryable !== false 的失败按指数退避重试。
+ * 返回结果附带实际尝试次数, 便于投递记录展示。
+ */
+export async function withDeliveryRetry<T extends DeliveryResult>(
+  send: () => Promise<T>,
+  options: { attempts?: number; delayMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<T & { attempts: number }> {
+  const attempts = Math.max(1, Math.floor(options.attempts ?? 3))
+  const delayMs = Math.max(0, Math.floor(options.delayMs ?? 1000))
+  const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
+  let result: T | null = null
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    result = await send()
+    if (result.ok || result.retryable === false) return { ...result, attempts: attempt }
+    if (attempt < attempts && delayMs > 0) await sleep(delayMs * 2 ** (attempt - 1))
+  }
+  return { ...(result as T), attempts }
 }
 
 export interface SmtpConfig {
@@ -255,18 +277,27 @@ export async function assertRobotUrl(url: string, channel: 'wecom' | 'dingtalk')
 export async function sendEmailReport(input: {
   recipients: string | null | undefined
   summary: ReportSummary
+  attachments?: { filename: string; content: Buffer }[]
 }): Promise<DeliveryResult> {
   const { valid, invalid } = parseEmailRecipients(input.recipients)
   if (valid.length === 0) {
-    return { ok: false, message: '未填写有效的收件邮箱' }
+    return { ok: false, retryable: false, message: '未填写有效的收件邮箱' }
   }
   if (invalid.length > 0) {
-    return { ok: false, message: `收件邮箱格式不正确: ${invalid.slice(0, 3).join(', ')}` }
+    return {
+      ok: false,
+      retryable: false,
+      message: `收件邮箱格式不正确: ${invalid.slice(0, 3).join(', ')}`,
+    }
   }
 
   const config = readSmtpConfig()
   if (!config) {
-    return { ok: false, message: '未配置 SMTP 邮件服务（SMTP_HOST / SMTP_FROM）' }
+    return {
+      ok: false,
+      retryable: false,
+      message: '未配置 SMTP 邮件服务（SMTP_HOST / SMTP_FROM）',
+    }
   }
 
   try {
@@ -285,8 +316,10 @@ export async function sendEmailReport(input: {
       subject: input.summary.title,
       text: buildReportSummaryText(input.summary),
       html: buildReportSummaryHtml(input.summary),
+      attachments: input.attachments,
     })
-    return { ok: true, message: `邮件已发送至 ${valid.length} 个收件人` }
+    const withAttachment = input.attachments?.length ? '（含附件）' : ''
+    return { ok: true, message: `邮件已发送至 ${valid.length} 个收件人${withAttachment}` }
   } catch (e) {
     logger.warn(
       { channel: 'email', recipientCount: valid.length, err: e instanceof Error ? e.message : e },
@@ -294,6 +327,7 @@ export async function sendEmailReport(input: {
     )
     return {
       ok: false,
+      retryable: true,
       message: `邮件发送失败: ${e instanceof Error ? e.message : '未知错误'}`,
     }
   }
@@ -307,7 +341,11 @@ export async function sendWecomReport(
   try {
     await assertRobotUrl(url, 'wecom')
   } catch (e) {
-    return { ok: false, message: e instanceof Error ? e.message : '企业微信机器人地址无效' }
+    return {
+      ok: false,
+      retryable: false,
+      message: e instanceof Error ? e.message : '企业微信机器人地址无效',
+    }
   }
 
   let robotError = ''
@@ -330,6 +368,7 @@ export async function sendWecomReport(
     ? { ok: true, message: '报表已推送至企业微信机器人' }
     : {
         ok: false,
+        retryable: true,
         message: `企业微信机器人推送失败${robotError ? `: ${robotError}` : ''}`,
       }
 }
@@ -343,14 +382,18 @@ export async function sendDingtalkReport(
   try {
     await assertRobotUrl(url, 'dingtalk')
   } catch (e) {
-    return { ok: false, message: e instanceof Error ? e.message : '钉钉机器人地址无效' }
+    return {
+      ok: false,
+      retryable: false,
+      message: e instanceof Error ? e.message : '钉钉机器人地址无效',
+    }
   }
 
   let signedUrl = url
   try {
     signedUrl = buildDingtalkSignedUrl(url, secret)
   } catch (e) {
-    return { ok: false, message: e instanceof Error ? e.message : '钉钉加签失败' }
+    return { ok: false, retryable: false, message: e instanceof Error ? e.message : '钉钉加签失败' }
   }
 
   let robotError = ''
@@ -376,6 +419,7 @@ export async function sendDingtalkReport(
     ? { ok: true, message: '报表已推送至钉钉机器人' }
     : {
         ok: false,
+        retryable: true,
         message: `钉钉机器人推送失败${robotError ? `: ${robotError}` : ''}`,
       }
 }
