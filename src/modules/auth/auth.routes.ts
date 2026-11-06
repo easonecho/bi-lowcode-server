@@ -8,6 +8,7 @@
  */
 
 import Router from '@koa/router'
+import { config } from '../../config'
 import { getClientIp } from '../../utils/ip'
 import { ResponseUtil } from '../../utils/response'
 import { JwtPayload } from '../../utils/jwt'
@@ -82,6 +83,11 @@ router.post('/login', loginRateLimit, validate(loginSchema), async (ctx) => {
  * 用户注册接口 (公开接口, 无需认证)
  */
 router.post('/register', registerRateLimit, validate(registerSchema), async (ctx) => {
+  // 生产环境默认关闭自助注册: 避免公网任意人注册后直接进入系统
+  // (企业版应由管理员在系统管理里开户; 需要开放时设置 ALLOW_REGISTRATION=true)
+  if (!config.allowRegistration) {
+    throw BizException.forbidden('自助注册已关闭，请联系管理员开通账号')
+  }
   const result = await authService.register(ctx.request.body as RegisterInput)
   // 注册即视为登录, 也加入在线表
   trackOnlineUser(
