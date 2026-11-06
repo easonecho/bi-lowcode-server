@@ -4,7 +4,8 @@
 import Router from '@koa/router'
 import { ResponseUtil } from '../../utils/response'
 import { validate, idParamSchema } from '../../middleware/validate'
-import { requireAdmin } from '../../middleware/role'
+import { requirePermission } from '../../middleware/role'
+import { PERMISSIONS } from '../../constants/permissions'
 import {
   createDictSchema,
   updateDictSchema,
@@ -37,23 +38,38 @@ router.get('/:type', async (ctx) => {
 })
 
 /** POST /api/dicts - 创建字典 */
-router.post('/', requireAdmin, validate(createDictSchema), async (ctx) => {
-  ctx.body = ResponseUtil.success(await create(ctx.request.body as any), '创建成功')
-})
+router.post(
+  '/',
+  requirePermission(PERMISSIONS.DICT_ADD),
+  validate(createDictSchema),
+  async (ctx) => {
+    ctx.body = ResponseUtil.success(await create(ctx.request.body as any), '创建成功')
+  },
+)
 
 /** PUT /api/dicts/:id - 更新字典 */
-router.put('/:id', requireAdmin, validate(updateDictSchema), async (ctx) => {
-  ctx.body = ResponseUtil.success(
-    await update(Number(ctx.params.id), ctx.request.body as any),
-    '更新成功',
-  )
-})
+router.put(
+  '/:id',
+  requirePermission(PERMISSIONS.DICT_EDIT),
+  validate(updateDictSchema),
+  async (ctx) => {
+    ctx.body = ResponseUtil.success(
+      await update(Number(ctx.params.id), ctx.request.body as any),
+      '更新成功',
+    )
+  },
+)
 
 /** DELETE /api/dicts/:id - 删除字典 */
-router.delete('/:id', requireAdmin, validate(idParamSchema), async (ctx) => {
-  await remove(Number(ctx.params.id))
-  ctx.body = ResponseUtil.success(null, '删除成功')
-})
+router.delete(
+  '/:id',
+  requirePermission(PERMISSIONS.DICT_REMOVE),
+  validate(idParamSchema),
+  async (ctx) => {
+    await remove(Number(ctx.params.id))
+    ctx.body = ResponseUtil.success(null, '删除成功')
+  },
+)
 
 // ---- DictItem ----
 
@@ -63,20 +79,30 @@ router.get('/:dictId/items', async (ctx) => {
 })
 
 /** POST /api/dicts/items - 创建字典项 */
-router.post('/items', requireAdmin, validate(createDictItemSchema), async (ctx) => {
-  ctx.body = ResponseUtil.success(await createItem(ctx.request.body as any), '创建成功')
-})
+router.post(
+  '/items',
+  requirePermission(PERMISSIONS.DICT_ADD),
+  validate(createDictItemSchema),
+  async (ctx) => {
+    ctx.body = ResponseUtil.success(await createItem(ctx.request.body as any), '创建成功')
+  },
+)
 
 /** PUT /api/dicts/items/:id - 更新字典项 */
-router.put('/items/:id', requireAdmin, validate(updateDictItemSchema), async (ctx) => {
-  ctx.body = ResponseUtil.success(
-    await updateItem(Number(ctx.params.id), ctx.request.body as any),
-    '更新成功',
-  )
-})
+router.put(
+  '/items/:id',
+  requirePermission(PERMISSIONS.DICT_EDIT),
+  validate(updateDictItemSchema),
+  async (ctx) => {
+    ctx.body = ResponseUtil.success(
+      await updateItem(Number(ctx.params.id), ctx.request.body as any),
+      '更新成功',
+    )
+  },
+)
 
 /** DELETE /api/dicts/items/:id - 删除字典项 */
-router.delete('/items/:id', requireAdmin, async (ctx) => {
+router.delete('/items/:id', requirePermission(PERMISSIONS.DICT_REMOVE), async (ctx) => {
   await removeItem(Number(ctx.params.id))
   ctx.body = ResponseUtil.success(null, '删除成功')
 })

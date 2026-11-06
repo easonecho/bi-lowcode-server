@@ -108,8 +108,8 @@ export async function requirePlatformAdmin(ctx: Context, next: Next): Promise<vo
 
 /**
  * 权限校验中间件: 基于 Role.permissions 字段
- * 权限格式: 'module:action', 如 'user:delete', 'datasource:create'
- * 通配符: '*' 表示所有权限
+ * 权限格式: 'module:action', 如 'system:user:list', 'datasource:create'
+ * 通配符: '*' 表示所有权限; 角色编码 ADMIN 同样视为超管
  * 多角色: 用户任一启用角色拥有目标权限即放行
  */
 export function requirePermission(permission: string) {
@@ -126,8 +126,35 @@ export function requirePermission(permission: string) {
       throw BizException.forbidden('账号所属角色已被禁用，请联系管理员')
     }
 
-    if (!active.some((r) => r.permissions.includes('*') || r.permissions.includes(permission))) {
+    if (!isAdmin(active) && !active.some((r) => r.permissions.includes(permission))) {
       throw BizException.forbidden(`缺少权限: ${permission}`)
+    }
+
+    await next()
+  }
+}
+
+/**
+ * 任一权限校验中间件: 命中 permissions 中任意一个即放行
+ * 适用于多个页面共用的下拉/树形接口, 避免为一个查询接口重复授权
+ */
+export function requireAnyPermission(permissions: string[]) {
+  return async (ctx: Context, next: Next): Promise<void> => {
+    const user = ctx.state?.user as UserLike | undefined
+    if (!user) {
+      throw BizException.unauthorized()
+    }
+
+    const roles = await loadUserRoles(user)
+    const active = roles.filter((r) => !r.deleted)
+    if (active.length === 0) {
+      throw BizException.forbidden('账号所属角色已被禁用，请联系管理员')
+    }
+
+    const granted =
+      isAdmin(active) || active.some((r) => permissions.some((p) => r.permissions.includes(p)))
+    if (!granted) {
+      throw BizException.forbidden(`缺少权限: ${permissions.join(' 或 ')}`)
     }
 
     await next()

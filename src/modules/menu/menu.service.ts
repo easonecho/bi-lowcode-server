@@ -11,6 +11,7 @@ import { CreateMenuInput, UpdateMenuInput } from './menu.dto'
 import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/request-context'
 import { getRoleInfo } from '../../utils/role-cache'
 import { ADMIN_ROLE_CODE } from '../../middleware/role'
+import { mergePermissionCodes } from '../../utils/permission-code'
 
 export interface MenuTreeNode {
   id: number
@@ -76,11 +77,12 @@ export async function getMenuTreeByRoleIds(roleIds: number[]): Promise<MenuTreeN
   return buildTree(rows as any[])
 }
 
-/** 获取角色的权限码 (F + C.perms 全部扁平化字符串数组) */
+/** 获取角色的权限码 (Role.permissions + 菜单 perms 合并) */
 export async function getPermsByRoleIds(roleIds: number[]): Promise<string[]> {
   if (!roleIds || roleIds.length === 0) return []
   const tenantId = getTenantId()
-  const isAdmin = await hasAdminRole(roleIds)
+  const roles = await Promise.all(roleIds.map((id) => getRoleInfo(id)))
+  const isAdmin = roles.some((r) => !r.deleted && r.code === ADMIN_ROLE_CODE)
 
   // 超管直接返回通配符, 与角色表 permissions: ['*'] 保持一致;
   // 否则新增管理页若漏配菜单权限码, admin 也会被前端路由守卫拦截
@@ -97,17 +99,10 @@ export async function getPermsByRoleIds(roleIds: number[]): Promise<string[]> {
     select: { perms: true },
   })
 
-  const set = new Set<string>()
-  for (const r of rows) {
-    if (r.perms) {
-      // 支持逗号分隔多权限 (system:user:list,system:user:add)
-      for (const p of String(r.perms).split(',')) {
-        const t = p.trim()
-        if (t) set.add(t)
-      }
-    }
-  }
-  return [...set]
+  // 角色权限码 (接口鉴权来源) 与菜单按钮权限 (历史配置) 合并,
+  // 避免只配置 Role.permissions 时前端按钮不显示
+  const rolePerms = roles.filter((r) => !r.deleted).flatMap((r) => r.permissions)
+  return mergePermissionCodes([rolePerms, rows.map((r) => r.perms)])
 }
 
 /** 获取角色已分配的菜单ID列表 (用于分配回显+勾选) */

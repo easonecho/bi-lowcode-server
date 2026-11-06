@@ -46,7 +46,7 @@ export const changeRoleSchema = idParamSchema.extend({
 
 /**
  * 管理员重置密码
- * 只要求新密码: 管理员无需知道用户原密码, 但必须通过 requireAdmin + 操作日志留痕
+ * 只要求新密码: 管理员无需知道用户原密码, 但必须通过 system:user:edit 权限码 + 操作日志留痕
  */
 export const resetPasswordSchema = idParamSchema.extend({
   body: z.object({

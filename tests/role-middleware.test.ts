@@ -8,7 +8,7 @@ vi.mock('../src/utils/role-cache', () => ({
 }))
 
 import { getRoleInfo } from '../src/utils/role-cache'
-import { requireAdmin, requirePermission } from '../src/middleware/role'
+import { requireAdmin, requireAnyPermission, requirePermission } from '../src/middleware/role'
 import { BizException } from '../src/utils/biz-error'
 import { ErrorCode } from '../src/constants/error-code'
 
@@ -71,6 +71,49 @@ describe('requirePermission', () => {
     await expect(
       requirePermission('dataset:view')(makeCtx({ userId: 1, roleId: 7 }), vi.fn()),
     ).rejects.toBeInstanceOf(BizException)
+  })
+
+  it('角色编码 ADMIN 但 permissions 为空时仍放行', async () => {
+    getRoleInfoMock.mockResolvedValueOnce(role({ code: 'ADMIN', permissions: [] }))
+    const next = vi.fn()
+    await requirePermission('system:user:list')(makeCtx({ userId: 1, roleId: 7 }), next)
+    expect(next).toHaveBeenCalledTimes(1)
+  })
+
+  it('已删除的 ADMIN 角色不放行', async () => {
+    getRoleInfoMock.mockResolvedValueOnce(role({ code: 'ADMIN', deleted: true, permissions: [] }))
+    await expect(
+      requirePermission('system:user:list')(makeCtx({ userId: 1, roleId: 7 }), vi.fn()),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN })
+  })
+})
+
+describe('requireAnyPermission', () => {
+  it('命中任一权限码时放行', async () => {
+    getRoleInfoMock.mockResolvedValueOnce(role({ permissions: ['system:user:add'] }))
+    const next = vi.fn()
+    await requireAnyPermission(['system:role:list', 'system:user:add'])(
+      makeCtx({ userId: 1, roleId: 7 }),
+      next,
+    )
+    expect(next).toHaveBeenCalledTimes(1)
+  })
+
+  it('全部未命中时抛出 403', async () => {
+    getRoleInfoMock.mockResolvedValueOnce(role({ permissions: ['system:role:list'] }))
+    await expect(
+      requireAnyPermission(['system:user:add', 'system:user:edit'])(
+        makeCtx({ userId: 1, roleId: 7 }),
+        vi.fn(),
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN })
+  })
+
+  it('超管通配权限放行', async () => {
+    getRoleInfoMock.mockResolvedValueOnce(role({ permissions: ['*'] }))
+    const next = vi.fn()
+    await requireAnyPermission(['system:user:add'])(makeCtx({ userId: 1, roleId: 7 }), next)
+    expect(next).toHaveBeenCalledTimes(1)
   })
 })
 
