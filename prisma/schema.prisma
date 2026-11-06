@@ -383,6 +383,7 @@ model Dashboard {
   reportSubscriptions ReportSubscription[]
   versions            DashboardVersion[]
   comments            DashboardComment[]
+  acls                DashboardAcl[]
 
   @@index([creatorId])
   @@index([tenantId])
@@ -390,6 +391,26 @@ model Dashboard {
   @@index([tenantId, deleted])
   @@index([tenantId, createdAt])
   @@map("dashboards")
+}
+
+// 看板访问控制 (RBAC)
+// 语义: 某看板存在 ACL 记录时, 仅创建者 / 管理员 / 命中的用户或角色可访问;
+//       没有任何记录时保持原行为 (租户 + 数据范围控制), 保证向后兼容。
+model DashboardAcl {
+  id          Int       @id @default(autoincrement())
+  dashboardId Int
+  dashboard   Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+  subjectType String    @db.VarChar(10) // user | role
+  subjectId   Int // 用户 ID 或角色 ID
+  permission  String    @default("view") @db.VarChar(10) // view | edit
+  tenantId    Int       @default(1)
+  createBy    String?   @db.VarChar(50)
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@unique([dashboardId, subjectType, subjectId])
+  @@index([dashboardId])
+  @@index([subjectId])
+  @@map("dashboard_acl")
 }
 
 // 仪表板收藏 (4.4 新增: 用户与看板的收藏关系)

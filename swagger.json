@@ -1241,6 +1241,42 @@
         ]
       }
     },
+    "/api/dashboards/{id}/acl": {
+      "get": {
+        "description": "由路由扫描自动收录；请求体 / 响应结构尚未补充文档，接入时可参考 DTO 定义。",
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "GET /api/dashboards/{id}/acl",
+        "tags": [
+          "仪表板管理"
+        ]
+      },
+      "put": {
+        "description": "由路由扫描自动收录；请求体 / 响应结构尚未补充文档，接入时可参考 DTO 定义。",
+        "responses": {
+          "200": {
+            "description": "成功"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "PUT /api/dashboards/{id}/acl",
+        "tags": [
+          "仪表板管理"
+        ]
+      }
+    },
     "/api/dashboards/{id}/comments": {
       "get": {
         "description": "由路由扫描自动收录；请求体 / 响应结构尚未补充文档，接入时可参考 DTO 定义。",

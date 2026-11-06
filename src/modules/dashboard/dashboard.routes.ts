@@ -6,8 +6,13 @@ import { ResponseUtil } from '../../utils/response'
 import { JwtPayload } from '../../utils/jwt'
 import { validate, idParamSchema } from '../../middleware/validate'
 import { requirePermission } from '../../middleware/role'
-import { listDashboardSchema, createDashboardSchema, updateDashboardSchema } from './dashboard.dto'
-import { dashboardService } from './dashboard.service'
+import {
+  listDashboardSchema,
+  createDashboardSchema,
+  updateDashboardSchema,
+  dashboardAclSchema,
+} from './dashboard.dto'
+import { dashboardService, type DashboardAclInput } from './dashboard.service'
 import { trackDashboardView } from '../usage/usage.service'
 
 const router = new Router({ prefix: '/api/dashboards' })
@@ -31,6 +36,30 @@ router.get('/:id', requirePermission('dashboard:view'), validate(idParamSchema),
   })
   ctx.body = ResponseUtil.success(dashboard)
 })
+
+// ==================== 看板级授权 (ACL) ====================
+// 读取/写入均要求 edit 权限: 能编辑看板的人才有权调整其可见范围
+router.get(
+  '/:id/acl',
+  requirePermission('dashboard:edit'),
+  validate(idParamSchema),
+  async (ctx) => {
+    ctx.body = ResponseUtil.success(await dashboardService.listAcl(ctx.params.id as any))
+  },
+)
+
+router.put(
+  '/:id/acl',
+  requirePermission('dashboard:edit'),
+  validate(dashboardAclSchema),
+  async (ctx) => {
+    const { items } = ctx.request.body as { items: DashboardAclInput[] }
+    ctx.body = ResponseUtil.success(
+      await dashboardService.replaceAcl(ctx.params.id as any, items),
+      '授权已更新',
+    )
+  },
+)
 
 router.post(
   '/',

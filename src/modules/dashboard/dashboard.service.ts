@@ -10,8 +10,14 @@ import { parsePagination, paginate } from '../../utils/paginate'
 import { prismaTransaction } from '../../utils/base-service'
 import logger from '../../utils/logger'
 import { CreateDashboardInput, UpdateDashboardInput } from './dashboard.dto'
-import { getTenantId, ensureTenantScope, getAuditUsername } from '../../utils/request-context'
+import {
+  getTenantId,
+  ensureTenantScope,
+  getAuditUsername,
+  getRequestContext,
+} from '../../utils/request-context'
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
+import { ADMIN_ROLE_CODE } from '../../middleware/role'
 import { signUploadUrlsDeep } from '../../utils/upload-url'
 
 /**
@@ -101,7 +107,14 @@ export async function list(q: {
   }
   where.deleted = false
   where.tenantId = getTenantId()
-  Object.assign(where, await buildDataScopeWhere())
+  // 可见性: 有 ACL 记录时由授权决定, 否则回落到行级数据范围
+  const dataScopeWhere = await buildDataScopeWhere()
+  const aclWhere = await buildDashboardAclWhere(dataScopeWhere)
+  if (aclWhere) {
+    where.AND = [...(Array.isArray(where.AND) ? where.AND : []), aclWhere]
+  } else {
+    Object.assign(where, dataScopeWhere)
+  }
 
   return paginate(prisma.dashboard as any, {
     where,
@@ -120,13 +133,141 @@ export async function list(q: {
   })
 }
 
-/** 读取看板详情并做租户/数据范围校验 (返回未签名数据, 供内部复用) */
-async function loadDashboard(id: number) {
+// ============================================================================
+// 看板级访问控制 (ACL)
+// ============================================================================
+// 语义: 存在 dashboard_acl 记录时, 仅创建者 / 管理员 / 命中的用户或角色可访问;
+//       无记录时保持原行为 (租户 + 数据范围), 已有看板不受影响。
+
+/** 当前登录用户是否系统管理员 (权限码含 * 或角色 code = ADMIN) */
+async function currentUserIsAdmin(): Promise<boolean> {
+  const ctx = getRequestContext()
+  if (!ctx) return false
+  if (ctx.perms?.includes('*')) return true
+  const roleIds = ctx.roleIds?.length ? ctx.roleIds : [ctx.roleId]
+  const roles = await prisma.role.findMany({
+    where: { id: { in: roleIds }, deleted: false },
+    select: { code: true },
+  })
+  return roles.some((role) => role.code === ADMIN_ROLE_CODE)
+}
+
+/**
+ * 列表查询用的可见性条件:
+ * - 管理员 / 非 HTTP 上下文 -> null (不追加条件)
+ * - 普通用户 -> 本人创建 | 命中 ACL 授权 | (无 ACL 记录 且 命中数据范围)
+ *
+ * 说明: 有 ACL 记录的看板, 可见性完全由 ACL 决定 (显式授权优先于行级数据范围),
+ *       否则会出现「授权了却因为 self 范围看不到」的矛盾。
+ */
+export async function buildDashboardAclWhere(
+  dataScopeWhere: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> {
+  const ctx = getRequestContext()
+  if (!ctx) return null
+  if (await currentUserIsAdmin()) return null
+  const roleIds = ctx.roleIds?.length ? ctx.roleIds : [ctx.roleId]
+  return {
+    OR: [
+      { creatorId: ctx.userId },
+      {
+        acls: {
+          some: {
+            OR: [
+              { subjectType: 'user', subjectId: ctx.userId },
+              { subjectType: 'role', subjectId: { in: roleIds } },
+            ],
+          },
+        },
+      },
+      { AND: [{ acls: { none: {} } }, dataScopeWhere] },
+    ],
+  }
+}
+
+/**
+ * 校验当前用户对指定看板的权限。
+ * 返回 true 表示该看板存在 ACL 记录 (此时调用方应跳过行级数据范围校验)。
+ * permission='edit' 时要求命中 edit 级授权 (创建者与管理员不受限)。
+ */
+export async function ensureDashboardAcl(
+  dashboard: { id: number; creatorId: number },
+  permission: 'view' | 'edit' = 'view',
+): Promise<boolean> {
+  const acls = await prisma.dashboardAcl.findMany({
+    where: { dashboardId: dashboard.id },
+    select: { subjectType: true, subjectId: true, permission: true },
+  })
+  // 没有任何 ACL 记录: 沿用租户 + 数据范围控制
+  if (acls.length === 0) return false
+
+  const ctx = getRequestContext()
+  // 非 HTTP 链路 (调度任务/脚本) 不做 ACL 校验
+  if (!ctx) return true
+  // 创建者始终可查看与编辑
+  if (ctx.userId === dashboard.creatorId) return true
+  if (await currentUserIsAdmin()) return true
+
+  const roleIds = ctx.roleIds?.length ? ctx.roleIds : [ctx.roleId]
+  const hit = (acl: { subjectType: string; subjectId: number }) =>
+    acl.subjectType === 'user'
+      ? acl.subjectId === ctx.userId
+      : acl.subjectType === 'role' && roleIds.includes(acl.subjectId)
+
+  if (!acls.some(hit)) {
+    throw BizException.forbidden('没有权限访问该看板')
+  }
+  if (permission === 'edit' && !acls.some((acl) => acl.permission === 'edit' && hit(acl))) {
+    throw BizException.forbidden('没有权限修改该看板')
+  }
+  return true
+}
+
+/** 读取看板列表的 ACL 记录 (仅创建者/管理员/edit 授权者可管理) */
+export async function listAcl(id: number) {
+  const dashboard = await loadDashboard(id, 'edit')
+  return prisma.dashboardAcl.findMany({
+    where: { dashboardId: dashboard.id },
+    orderBy: { id: 'asc' },
+  })
+}
+
+export interface DashboardAclInput {
+  subjectType: 'user' | 'role'
+  subjectId: number
+  permission: 'view' | 'edit'
+}
+
+/** 整体替换看板的 ACL 记录 (先清空再写入, 保证唯一约束与顺序一致) */
+export async function replaceAcl(id: number, items: DashboardAclInput[]) {
+  const dashboard = await loadDashboard(id, 'edit')
+  const rows = items.map((item) => ({
+    dashboardId: dashboard.id,
+    subjectType: item.subjectType,
+    subjectId: item.subjectId,
+    permission: item.permission,
+    tenantId: getTenantId(),
+    createBy: getAuditUsername(),
+  }))
+  await prismaTransaction(async (tx) => {
+    await tx.dashboardAcl.deleteMany({ where: { dashboardId: dashboard.id } })
+    if (rows.length > 0) await tx.dashboardAcl.createMany({ data: rows })
+  })
+  return prisma.dashboardAcl.findMany({
+    where: { dashboardId: dashboard.id },
+    orderBy: { id: 'asc' },
+  })
+}
+
+/** 读取看板详情并做租户/数据范围/ACL 校验 (返回未签名数据, 供内部复用) */
+async function loadDashboard(id: number, permission: 'view' | 'edit' = 'view') {
   const d = await prisma.dashboard.findUnique({ where: { id }, include: detailInclude })
   if (!d) throw BizException.notFound(ErrorCode.DASHBOARD_NOT_FOUND)
   if (d.deleted) throw BizException.notFound(ErrorCode.DASHBOARD_NOT_FOUND)
   ensureTenantScope(d)
-  await ensureDataScope(d)
+  // 有 ACL 记录时可见性由授权决定 (显式授权优先于行级数据范围)
+  const hasAcl = await ensureDashboardAcl(d, permission)
+  if (!hasAcl) await ensureDataScope(d)
   return d
 }
 
@@ -142,7 +283,7 @@ export async function create(input: CreateDashboardInput, creatorId: number) {
 }
 
 export async function update(id: number, input: UpdateDashboardInput) {
-  await loadDashboard(id)
+  await loadDashboard(id, 'edit')
   const { version, ...data } = input
   // 🔑 groupId 与 group 关系字段在 Prisma 类型上互斥，沿用原有的 any 断言
   const updateData = { ...data, updateBy: getAuditUsername(), version: { increment: 1 } } as any
@@ -169,7 +310,8 @@ export async function remove(id: number) {
     const d = await tx.dashboard.findUnique({ where: { id } })
     if (!d) throw BizException.notFound(ErrorCode.DASHBOARD_NOT_FOUND)
     ensureTenantScope(d)
-    await ensureDataScope(d)
+    const hasAcl = await ensureDashboardAcl(d, 'edit')
+    if (!hasAcl) await ensureDataScope(d)
     await tx.chart.updateMany({ where: { dashboardId: id }, data: { dashboardId: null } })
     await tx.dashboard.update({ where: { id }, data: { deleted: true } })
   })
@@ -223,4 +365,6 @@ export const dashboardService = {
   remove,
   copy,
   toggleFavorite,
+  listAcl,
+  replaceAcl,
 }

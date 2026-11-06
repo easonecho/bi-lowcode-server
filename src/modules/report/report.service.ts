@@ -70,6 +70,8 @@ interface ReportChartSnapshot {
   columns: string[]
   rows: Record<string, unknown>[]
   truncated: boolean
+  /** 快照是否为聚合结果: 当前按原始行取数, 恒为 false, 前端可据此提示口径 */
+  aggregated?: boolean
   error?: string
 }
 
@@ -258,6 +260,91 @@ export async function markDeliveryRead(id: number) {
 // 报表生成与投递
 // ============================================================================
 
+/** Dashboard.layout 中与报表取数相关的组件字段 (结构定义见前端 views/bi-editor/types) */
+export interface LayoutChartComponent {
+  type?: string
+  name?: string
+  datasetId: number
+}
+
+/**
+ * 从 Dashboard.layout 解析「可见且已绑定数据集」的组件。
+ * 编辑器保存看板时写入的是 layout, 旧「图表管理」才写 Chart 表, 两者不能混用。
+ * 导出仅为单测覆盖此纯函数, 业务调用请走 resolveChartSources。
+ */
+export function parseLayoutComponents(layout: unknown): LayoutChartComponent[] {
+  if (!layout || typeof layout !== 'object') return []
+  const components = (layout as { components?: unknown }).components
+  if (!Array.isArray(components)) return []
+
+  const result: LayoutChartComponent[] = []
+  for (const item of components) {
+    if (!item || typeof item !== 'object') continue
+    const comp = item as {
+      type?: unknown
+      name?: unknown
+      visible?: unknown
+      dataSource?: { datasetId?: unknown }
+    }
+    // 隐藏组件不进入报表; 未绑定数据集的文本/装饰组件也没有可投递数据
+    if (comp.visible === false) continue
+    const datasetId = comp.dataSource?.datasetId
+    if (typeof datasetId !== 'number' || datasetId <= 0) continue
+    result.push({
+      type: typeof comp.type === 'string' ? comp.type : undefined,
+      name: typeof comp.name === 'string' ? comp.name : undefined,
+      datasetId,
+    })
+  }
+  return result
+}
+
+/** 报表图表来源 (统一 layout 组件与旧 Chart 表两种来源) */
+interface SnapshotChartSource {
+  id: number
+  name: string
+  type: string
+  datasetId: number
+}
+
+/** 优先按 layout 组件生成图表来源, 没有绑数据集组件时回退旧 Chart 表 */
+async function resolveChartSources(
+  layout: unknown,
+  dashboardId: number,
+): Promise<SnapshotChartSource[]> {
+  const components = parseLayoutComponents(layout)
+  if (components.length > 0) {
+    return components.map((comp, index) => ({
+      id: index + 1,
+      name: comp.name || `图表 ${index + 1}`,
+      type: comp.type || 'unknown',
+      datasetId: comp.datasetId,
+    }))
+  }
+
+  const charts = await prisma.chart.findMany({
+    where: { dashboardId, deleted: false },
+    orderBy: { createdAt: 'asc' },
+    select: { id: true, name: true, type: true, datasetId: true },
+  })
+  return charts.map((chart) => ({
+    id: chart.id,
+    name: chart.name,
+    type: chart.type,
+    datasetId: chart.datasetId,
+  }))
+}
+
+/** 批量查询数据集名称, 避免逐图查询 */
+async function loadDatasetNames(ids: number[]): Promise<Map<number, string>> {
+  if (ids.length === 0) return new Map()
+  const rows = await prisma.dataset.findMany({
+    where: { id: { in: ids }, deleted: false },
+    select: { id: true, name: true },
+  })
+  return new Map(rows.map((row) => [row.id, row.name]))
+}
+
 /** 以订阅创建者身份构建请求上下文 (租户 / 角色 / 数据范围) */
 async function buildSubscriptionContext(subscription: { creatorId: number; tenantId: number }) {
   const user = await prisma.user.findUnique({
@@ -279,33 +366,28 @@ async function buildSubscriptionContext(subscription: { creatorId: number; tenan
 
 /** 生成看板数据快照 (需在订阅创建者上下文中执行) */
 async function buildSnapshot(dashboardId: number): Promise<ReportSnapshot> {
-  const dashboard = await prisma.dashboard.findUnique({
-    where: { id: dashboardId },
-    include: {
-      charts: {
-        where: { deleted: false },
-        orderBy: { createdAt: 'asc' },
-        include: { dataset: { select: { id: true, name: true } } },
-      },
-    },
-  })
+  const dashboard = await prisma.dashboard.findUnique({ where: { id: dashboardId } })
   if (!dashboard || dashboard.deleted) throw BizException.notFound(ErrorCode.DASHBOARD_NOT_FOUND)
   ensureTenantScope(dashboard)
 
+  const picked = (await resolveChartSources(dashboard.layout, dashboardId)).slice(0, MAX_CHARTS)
+  const datasetNames = await loadDatasetNames(picked.map((source) => source.datasetId))
+
   const charts: ReportChartSnapshot[] = []
-  for (const chart of dashboard.charts.slice(0, MAX_CHARTS)) {
+  for (const source of picked) {
     const base = {
-      id: chart.id,
-      name: chart.name,
-      type: chart.type,
-      datasetId: chart.datasetId,
-      datasetName: chart.dataset?.name ?? null,
+      id: source.id,
+      name: source.name,
+      type: source.type,
+      datasetId: source.datasetId,
+      datasetName: datasetNames.get(source.datasetId) ?? null,
     }
     try {
       // 多取一行用于判断是否截断
-      const result = await datasetService.execute(chart.datasetId, MAX_ROWS + 1)
+      // 注意: 当前按原始行取数 (aggregated=false), 与看板上的聚合结果口径不同
+      const result = await datasetService.execute(source.datasetId, MAX_ROWS + 1)
       const { rows, truncated } = truncateRows(result.rows as Record<string, unknown>[], MAX_ROWS)
-      charts.push({ ...base, columns: result.columns, rows, truncated })
+      charts.push({ ...base, columns: result.columns, rows, truncated, aggregated: false })
     } catch (e) {
       // 单张图表失败不影响整体报表
       charts.push({
@@ -313,6 +395,7 @@ async function buildSnapshot(dashboardId: number): Promise<ReportSnapshot> {
         columns: [],
         rows: [],
         truncated: false,
+        aggregated: false,
         error: e instanceof Error ? e.message : '数据查询失败',
       })
     }
@@ -323,7 +406,7 @@ async function buildSnapshot(dashboardId: number): Promise<ReportSnapshot> {
       id: dashboard.id,
       name: dashboard.name,
       description: dashboard.description,
-      chartCount: dashboard.charts.length,
+      chartCount: charts.length,
     },
     charts,
     generatedAt: new Date().toISOString(),

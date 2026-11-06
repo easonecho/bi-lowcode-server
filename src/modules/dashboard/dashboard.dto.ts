@@ -51,3 +51,18 @@ export const updateDashboardSchema = idParamSchema.extend({
 
 export type CreateDashboardInput = z.infer<typeof createDashboardSchema>['body']
 export type UpdateDashboardInput = z.infer<typeof updateDashboardSchema>['body']
+
+// 看板级授权 (ACL): 整体替换, 单次最多 200 条
+export const dashboardAclSchema = idParamSchema.extend({
+  body: z.object({
+    items: z
+      .array(
+        z.object({
+          subjectType: z.enum(['user', 'role']),
+          subjectId: z.coerce.number().int().positive(),
+          permission: z.enum(['view', 'edit']).default('view'),
+        }),
+      )
+      .max(200),
+  }),
+})
