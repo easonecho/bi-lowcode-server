@@ -259,9 +259,9 @@ export function buildDingtalkSignedUrl(
   return parsed.toString()
 }
 
-/** 校验机器人 URL 协议/SSRF/域名白名单 */
+/** 校验机器人 URL 协议/SSRF/域名白名单 (机器人固定域名, 跳过通用 Webhook 白名单) */
 export async function assertRobotUrl(url: string, channel: 'wecom' | 'dingtalk'): Promise<URL> {
-  const parsed = await assertSafeWebhookUrl(url)
+  const parsed = await assertSafeWebhookUrl(url, { requireAllowList: false })
   const expectedHost = ROBOT_HOSTS[channel]
   if (parsed.hostname.toLowerCase() !== expectedHost) {
     throw new Error(
@@ -357,6 +357,7 @@ export async function sendWecomReport(
     },
     {
       timeoutMs: 8000,
+      requireAllowList: false,
       validateResponse: (body) => {
         const result = parseRobotResponse(body)
         if (!result.ok && result.message) robotError = result.message
@@ -408,6 +409,7 @@ export async function sendDingtalkReport(
     },
     {
       timeoutMs: 8000,
+      requireAllowList: false,
       validateResponse: (body) => {
         const result = parseRobotResponse(body)
         if (!result.ok && result.message) robotError = result.message

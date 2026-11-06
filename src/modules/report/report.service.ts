@@ -25,8 +25,9 @@ import { matchCron, isSameMinute } from '../../utils/cron'
 import { formatReportTitle, truncateRows } from '../../utils/report-format'
 import { datasetService } from '../dataset/dataset.service'
 import logger from '../../utils/logger'
-import { sendSignedWebhook } from '../../utils/webhook'
+import { assertSafeWebhookUrl, sendSignedWebhook } from '../../utils/webhook'
 import {
+  assertRobotUrl,
   parseEmailRecipients,
   sendDingtalkReport,
   sendEmailReport,
@@ -133,11 +134,29 @@ async function getSubscriptionOrThrow(id: number) {
 
 const ROBOT_CHANNELS = new Set(['webhook', 'wecom', 'dingtalk'])
 
-function validateChannel(channel: string, webhookUrl?: string | null, recipients?: string | null) {
+async function validateChannel(
+  channel: string,
+  webhookUrl?: string | null,
+  recipients?: string | null,
+) {
   if (ROBOT_CHANNELS.has(channel) && !webhookUrl) {
     const label =
       channel === 'wecom' ? '企业微信机器人' : channel === 'dingtalk' ? '钉钉机器人' : 'Webhook'
     throw BizException.paramError(`投递渠道为${label}时必须填写机器人/回调地址`)
+  }
+  if (ROBOT_CHANNELS.has(channel) && webhookUrl) {
+    // 保存时即校验地址: 协议/域名白名单/SSRF (含 DNS), 避免定时任务运行时才失败
+    try {
+      if (channel === 'webhook') {
+        await assertSafeWebhookUrl(webhookUrl)
+      } else {
+        await assertRobotUrl(webhookUrl, channel as 'wecom' | 'dingtalk')
+      }
+    } catch (e) {
+      throw BizException.paramError(
+        `回调地址校验失败: ${e instanceof Error ? e.message : '无法访问该地址'}`,
+      )
+    }
   }
   if (channel === 'email') {
     const { valid, invalid } = parseEmailRecipients(recipients)
@@ -171,7 +190,7 @@ export async function listSubscriptions(dashboardId: number) {
 
 export async function createSubscription(input: CreateSubscriptionInput, creatorId: number) {
   await ensureDashboardAccess(input.dashboardId)
-  validateChannel(input.channel, input.webhookUrl, input.recipients)
+  await validateChannel(input.channel, input.webhookUrl, input.recipients)
   return prisma.reportSubscription.create({
     data: {
       name: input.name,
@@ -197,7 +216,7 @@ export async function updateSubscription(id: number, input: UpdateSubscriptionIn
   const webhookSecret =
     input.webhookSecret !== undefined ? input.webhookSecret : subscription.webhookSecret
   const recipients = input.recipients !== undefined ? input.recipients : subscription.recipients
-  validateChannel(channel, webhookUrl, recipients)
+  await validateChannel(channel, webhookUrl, recipients)
   if (input.dashboardId && input.dashboardId !== subscription.dashboardId) {
     await ensureDashboardAccess(input.dashboardId)
   }

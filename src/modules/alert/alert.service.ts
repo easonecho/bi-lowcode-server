@@ -25,7 +25,7 @@ import { compareValue } from '../../utils/alert-metrics'
 import { type AggregateFn } from '../../utils/aggregate'
 import { datasetService } from '../dataset/dataset.service'
 import logger from '../../utils/logger'
-import { sendSignedWebhook } from '../../utils/webhook'
+import { assertSafeWebhookUrl, sendSignedWebhook } from '../../utils/webhook'
 import { recordSchedulerFailure } from '../../utils/metrics'
 import type { CreateAlertRuleInput, UpdateAlertRuleInput, ListAlertEventsQuery } from './alert.dto'
 
@@ -102,9 +102,22 @@ export async function listRules(datasetId: number) {
   })
 }
 
+/** 保存时校验回调地址: 协议/域名白名单/SSRF (含 DNS), 避免触发告警时才失败 */
+async function validateWebhookUrl(webhookUrl?: string | null) {
+  if (!webhookUrl) return
+  try {
+    await assertSafeWebhookUrl(webhookUrl)
+  } catch (e) {
+    throw BizException.paramError(
+      `回调地址校验失败: ${e instanceof Error ? e.message : '无法访问该地址'}`,
+    )
+  }
+}
+
 export async function createRule(input: CreateAlertRuleInput, creatorId: number) {
   await ensureDatasetAccess(input.datasetId)
   validateRuleConfig(input)
+  await validateWebhookUrl(input.webhookUrl)
   return prisma.alertRule.create({
     data: {
       name: input.name,
@@ -130,6 +143,7 @@ export async function updateRule(id: number, input: UpdateAlertRuleInput) {
     field: input.field !== undefined ? input.field : rule.field,
     cron: input.cron ?? rule.cron,
   })
+  if (input.webhookUrl !== undefined) await validateWebhookUrl(input.webhookUrl)
   if (input.datasetId && input.datasetId !== rule.datasetId) {
     await ensureDatasetAccess(input.datasetId)
   }

@@ -41,9 +41,25 @@ describe('isForbiddenIPv6', () => {
     expect(isForbiddenIPv6('[::1]')).toBe(true) // 带方括号
   })
 
+  it('识别完整展开与边界形式, 不可被展开写法绕过', () => {
+    expect(isForbiddenIPv6('0:0:0:0:0:0:0:0')).toBe(true) // :: 展开
+    expect(isForbiddenIPv6('0:0:0:0:0:0:0:1')).toBe(true) // ::1 展开
+    expect(isForbiddenIPv6('FE80::1')).toBe(true) // 大写
+    expect(isForbiddenIPv6('febf::1')).toBe(true) // fe80::/10 上界
+    expect(isForbiddenIPv6('fe80::1%eth0')).toBe(true) // zone id
+    expect(isForbiddenIPv6('fdff::1')).toBe(true) // ULA 上界
+    expect(isForbiddenIPv6('0:0:0:0:0:ffff:7f00:1')).toBe(true) // ::ffff:127.0.0.1 展开
+    expect(isForbiddenIPv6('0:0:0:0:0:ffff:a9fe:a9fe')).toBe(true) // 169.254.169.254 映射
+    expect(isForbiddenIPv6('::7f00:1')).toBe(true) // IPv4-compatible 环回
+  })
+
   it('放行公网 IPv6', () => {
     expect(isForbiddenIPv6('2001:db8::1')).toBe(false)
+    expect(isForbiddenIPv6('2400:cb00::1')).toBe(false)
     expect(isForbiddenIPv6('::ffff:8.8.8.8')).toBe(false) // 映射公网
+    expect(isForbiddenIPv6('0:0:0:0:0:ffff:808:808')).toBe(false) // 8.8.8.8 映射展开
+    expect(isForbiddenIPv6('fe00::1')).toBe(false) // fe80::/10 之外
+    expect(isForbiddenIPv6('1::2::3')).toBe(false) // 非法格式
   })
 })
 

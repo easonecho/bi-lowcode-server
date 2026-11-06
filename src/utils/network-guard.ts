@@ -59,25 +59,66 @@ export function isForbiddenIPv4(ip: string): boolean {
   )
 }
 
-/** IPv6 是否属于环回/ULA/链路本地 (含 IPv4 映射地址) */
+/**
+ * 将 IPv6 文本展开为 8 个 16 位整数
+ * - 支持 `::` 压缩、完整展开 (`0:0:0:0:0:0:0:1`)、IPv4 后缀 (`::ffff:10.0.0.1`)
+ * - 大小写、方括号、zone id (`fe80::1%eth0`) 均可在归一化后解析
+ * - 非法格式返回 null, 交由上游 net.isIP/DNS 路径兜底
+ */
+function expandIPv6(raw: string): number[] | null {
+  let ip = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/%.*$/, '')
+
+  if (!ip || !ip.includes(':')) return null
+
+  // IPv4 后缀先转成两个 hextet, 统一按十六进制解析
+  const dotted = ip.match(/^(.*:)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/)
+  if (dotted) {
+    const parts = dotted[2].split('.').map(Number)
+    if (parts.some((p) => p > 255)) return null
+    const hi = ((parts[0] << 8) | parts[1]).toString(16)
+    const lo = ((parts[2] << 8) | parts[3]).toString(16)
+    ip = `${dotted[1]}${hi}:${lo}`
+  }
+
+  const halves = ip.split('::')
+  if (halves.length > 2) return null
+  const head = halves[0] ? halves[0].split(':') : []
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : []
+  if (halves.length === 1 && head.length !== 8) return null
+  const fill = 8 - head.length - tail.length
+  if (halves.length === 2 && fill < 1) return null
+  const groups = [...head, ...new Array<string>(halves.length === 2 ? fill : 0).fill('0'), ...tail]
+  if (groups.length !== 8) return null
+
+  const values: number[] = []
+  for (const group of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(group)) return null
+    values.push(parseInt(group, 16))
+  }
+  return values
+}
+
+/** IPv6 是否属于环回/ULA/链路本地 (含 IPv4 映射与 IPv4-compatible 地址) */
 export function isForbiddenIPv6(raw: string): boolean {
-  const ip = raw.toLowerCase().replace(/^\[|\]$/g, '')
-  if (ip === '::' || ip === '::1') return true
-  if (ip.startsWith('fe80')) return true // 链路本地 fe80::/10
-  if (ip.startsWith('fc') || ip.startsWith('fd')) return true // ULA fc00::/7
-  // IPv4 映射: ::ffff:10.0.0.1 (点分形式)
-  const mapped = ip.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/)
-  if (mapped) return isForbiddenIPv4(mapped[1])
-  // IPv4 映射十六进制形式: ::ffff:aabb:ccdd
-  if (ip.startsWith('::ffff:')) {
-    const parts = ip.slice(7).split(':')
-    if (parts.length === 2) {
-      const hi = parseInt(parts[0], 16)
-      const lo = parseInt(parts[1], 16)
-      if (!Number.isNaN(hi) && !Number.isNaN(lo)) {
-        return isForbiddenIPv4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`)
-      }
-    }
+  const groups = expandIPv6(raw)
+  if (!groups) return false
+
+  const zeroPrefix = (count: number) => groups.slice(0, count).every((g) => g === 0)
+
+  // :: 与 ::1 (含完整展开形式 0:0:0:0:0:0:0:1)
+  if (zeroPrefix(7) && groups[7] <= 1) return true
+  // 链路本地 fe80::/10
+  if ((groups[0] & 0xffc0) === 0xfe80) return true
+  // ULA fc00::/7
+  if ((groups[0] & 0xfe00) === 0xfc00) return true
+  // IPv4 映射 ::ffff:a.b.c.d 与已废弃的 IPv4-compatible ::a.b.c.d
+  if (zeroPrefix(6) || (zeroPrefix(5) && groups[5] === 0xffff)) {
+    const v4 = `${groups[6] >> 8}.${groups[6] & 255}.${groups[7] >> 8}.${groups[7] & 255}`
+    return isForbiddenIPv4(v4)
   }
   return false
 }
