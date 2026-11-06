@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { parseLayoutComponents } from '../src/modules/report/report.service'
+import {
+  parseLayoutComponents,
+  normalizeLayoutAggregateSpec,
+} from '../src/modules/report/report.service'
 
 /**
  * 报表快照数据源: 编辑器保存的是 Dashboard.layout,
@@ -39,5 +42,74 @@ describe('parseLayoutComponents', () => {
     expect(parseLayoutComponents({})).toEqual([])
     expect(parseLayoutComponents({ components: 'not-an-array' })).toEqual([])
     expect(parseLayoutComponents({ components: [null, 'x', 1] })).toEqual([])
+  })
+
+  it('透传保存看板时固化的聚合规格', () => {
+    const aggregateSpec = {
+      groupBy: ['月份'],
+      metrics: [{ field: '销售额', aggregate: 'sum', alias: '销售额' }],
+      limit: 2000,
+    }
+    expect(
+      parseLayoutComponents({
+        components: [
+          { type: 'bar-chart', name: '销售趋势', dataSource: { datasetId: 5 }, aggregateSpec },
+        ],
+      }),
+    ).toEqual([{ type: 'bar-chart', name: '销售趋势', datasetId: 5, aggregateSpec }])
+  })
+})
+
+describe('normalizeLayoutAggregateSpec', () => {
+  it('接受合法规格并补齐默认值', () => {
+    expect(
+      normalizeLayoutAggregateSpec({
+        groupBy: ['月份'],
+        metrics: [{ field: '销售额', aggregate: 'sum', alias: '销售额' }],
+        orderBy: { field: '月份', direction: 'asc' },
+        limit: 2000,
+      }),
+    ).toEqual({
+      groupBy: ['月份'],
+      metrics: [{ field: '销售额', aggregate: 'sum', alias: '销售额' }],
+      orderBy: { field: '月份', direction: 'asc' },
+      limit: 2000,
+    })
+  })
+
+  it('丢弃 filters/params 等运行时状态, 只保留取数规格', () => {
+    expect(
+      normalizeLayoutAggregateSpec({
+        groupBy: [],
+        metrics: [{ field: '销售额', aggregate: 'avg', alias: 'value' }],
+        filters: [{ field: '地区', operator: 'eq', value: '华东' }],
+        params: { month: '2026-10' },
+      }),
+    ).toEqual({
+      groupBy: [],
+      metrics: [{ field: '销售额', aggregate: 'avg', alias: 'value' }],
+      orderBy: undefined,
+      limit: undefined,
+    })
+  })
+
+  it('拒绝非法规格', () => {
+    expect(normalizeLayoutAggregateSpec(null)).toBeNull()
+    expect(normalizeLayoutAggregateSpec({})).toBeNull()
+    expect(normalizeLayoutAggregateSpec({ metrics: [] })).toBeNull()
+    expect(normalizeLayoutAggregateSpec({ metrics: [{ aggregate: 'unknown' }] })).toBeNull()
+    expect(normalizeLayoutAggregateSpec({ metrics: [{ aggregate: 'sum' }] })).toBeNull()
+    expect(
+      normalizeLayoutAggregateSpec({
+        groupBy: Array.from({ length: 11 }, (_, i) => `f${i}`),
+        metrics: [{ field: 'v', aggregate: 'sum' }],
+      }),
+    ).toBeNull()
+    expect(
+      normalizeLayoutAggregateSpec({
+        metrics: [{ field: 'v', aggregate: 'sum' }],
+        limit: 0,
+      }),
+    ).toBeNull()
   })
 })

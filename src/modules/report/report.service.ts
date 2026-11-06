@@ -36,6 +36,7 @@ import {
 } from '../../utils/report-delivery'
 import { buildReportPdf, buildReportPdfFilename } from '../../utils/report-pdf'
 import { recordSchedulerFailure } from '../../utils/metrics'
+import type { AggregateMetric, AggregateSpec } from '../../utils/aggregate'
 import type {
   CreateSubscriptionInput,
   UpdateSubscriptionInput,
@@ -70,7 +71,7 @@ interface ReportChartSnapshot {
   columns: string[]
   rows: Record<string, unknown>[]
   truncated: boolean
-  /** 快照是否为聚合结果: 当前按原始行取数, 恒为 false, 前端可据此提示口径 */
+  /** 快照是否为聚合结果: true 表示与看板按同一聚合规格取数, false 为原始行 */
   aggregated?: boolean
   error?: string
 }
@@ -265,6 +266,83 @@ export interface LayoutChartComponent {
   type?: string
   name?: string
   datasetId: number
+  /** 保存看板时固化的聚合规格 (未启用聚合的组件不存在该字段) */
+  aggregateSpec?: unknown
+}
+
+/** 聚合方式白名单 (与 dataset.dto 的 aggregateFnSchema 保持一致) */
+const AGGREGATE_FNS = new Set(['sum', 'avg', 'count', 'countDistinct', 'max', 'min'])
+/** 聚合查询约束 (与 datasetQueryBodySchema 保持一致, 防止客户端固化非法规格) */
+const MAX_GROUP_BY = 10
+const MAX_METRICS = 20
+const MAX_FIELD_LENGTH = 100
+const MAX_AGGREGATE_LIMIT = 10000
+
+function safeField(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed && trimmed.length <= MAX_FIELD_LENGTH ? trimmed : null
+}
+
+/**
+ * 校验 layout 中固化的聚合规格。
+ * 只保留取数必需的字段, 丢弃 filters/params 等运行时状态,
+ * 避免历史看板里的交互条件影响定时报表。
+ */
+export function normalizeLayoutAggregateSpec(raw: unknown): AggregateSpec | null {
+  if (!raw || typeof raw !== 'object') return null
+  const input = raw as {
+    groupBy?: unknown
+    metrics?: unknown
+    orderBy?: unknown
+    limit?: unknown
+  }
+
+  if (input.groupBy !== undefined && !Array.isArray(input.groupBy)) return null
+  const groupBy = (Array.isArray(input.groupBy) ? input.groupBy : []).map(safeField)
+  if (groupBy.some((item) => item === null) || groupBy.length > MAX_GROUP_BY) return null
+
+  if (!Array.isArray(input.metrics) || input.metrics.length === 0) return null
+  if (input.metrics.length > MAX_METRICS) return null
+  const metrics: AggregateMetric[] = []
+  for (const item of input.metrics) {
+    if (!item || typeof item !== 'object') return null
+    const metric = item as { field?: unknown; aggregate?: unknown; alias?: unknown }
+    const aggregate = typeof metric.aggregate === 'string' ? metric.aggregate : ''
+    if (!AGGREGATE_FNS.has(aggregate)) return null
+    const field = metric.field === undefined ? undefined : safeField(metric.field)
+    if (metric.field !== undefined && !field) return null
+    // sum/avg/max/min 必须有度量字段 (与 buildAggregateExpression 的约束一致)
+    if (aggregate !== 'count' && aggregate !== 'countDistinct' && !field) return null
+    const alias = metric.alias === undefined ? undefined : safeField(metric.alias)
+    if (metric.alias !== undefined && !alias) return null
+    metrics.push({
+      field: field ?? undefined,
+      aggregate: aggregate as AggregateMetric['aggregate'],
+      alias: alias ?? undefined,
+    })
+  }
+
+  let orderBy: AggregateSpec['orderBy']
+  if (input.orderBy !== undefined) {
+    if (!input.orderBy || typeof input.orderBy !== 'object') return null
+    const ob = input.orderBy as { field?: unknown; direction?: unknown }
+    const field = safeField(ob.field)
+    if (!field) return null
+    if (ob.direction !== undefined && ob.direction !== 'asc' && ob.direction !== 'desc') {
+      return null
+    }
+    orderBy = ob.direction ? { field, direction: ob.direction } : { field }
+  }
+
+  let limit: number | undefined
+  if (input.limit !== undefined) {
+    const n = Number(input.limit)
+    if (!Number.isInteger(n) || n < 1 || n > MAX_AGGREGATE_LIMIT) return null
+    limit = n
+  }
+
+  return { groupBy: groupBy as string[], metrics, orderBy, limit }
 }
 
 /**
@@ -285,16 +363,19 @@ export function parseLayoutComponents(layout: unknown): LayoutChartComponent[] {
       name?: unknown
       visible?: unknown
       dataSource?: { datasetId?: unknown }
+      aggregateSpec?: unknown
     }
     // 隐藏组件不进入报表; 未绑定数据集的文本/装饰组件也没有可投递数据
     if (comp.visible === false) continue
     const datasetId = comp.dataSource?.datasetId
     if (typeof datasetId !== 'number' || datasetId <= 0) continue
-    result.push({
+    const parsed: LayoutChartComponent = {
       type: typeof comp.type === 'string' ? comp.type : undefined,
       name: typeof comp.name === 'string' ? comp.name : undefined,
       datasetId,
-    })
+    }
+    if (comp.aggregateSpec !== undefined) parsed.aggregateSpec = comp.aggregateSpec
+    result.push(parsed)
   }
   return result
 }
@@ -305,6 +386,8 @@ interface SnapshotChartSource {
   name: string
   type: string
   datasetId: number
+  /** 聚合规格; null 表示按原始行取数 */
+  aggregateSpec: AggregateSpec | null
 }
 
 /** 优先按 layout 组件生成图表来源, 没有绑数据集组件时回退旧 Chart 表 */
@@ -319,6 +402,7 @@ async function resolveChartSources(
       name: comp.name || `图表 ${index + 1}`,
       type: comp.type || 'unknown',
       datasetId: comp.datasetId,
+      aggregateSpec: normalizeLayoutAggregateSpec(comp.aggregateSpec),
     }))
   }
 
@@ -332,6 +416,7 @@ async function resolveChartSources(
     name: chart.name,
     type: chart.type,
     datasetId: chart.datasetId,
+    aggregateSpec: null,
   }))
 }
 
@@ -384,10 +469,16 @@ async function buildSnapshot(dashboardId: number): Promise<ReportSnapshot> {
     }
     try {
       // 多取一行用于判断是否截断
-      // 注意: 当前按原始行取数 (aggregated=false), 与看板上的聚合结果口径不同
-      const result = await datasetService.execute(source.datasetId, MAX_ROWS + 1)
+      // 有固化聚合规格时与看板走同一套 GROUP BY, 保证数字一致; 否则回退原始行
+      const spec = source.aggregateSpec
+      const result = spec
+        ? await datasetService.query(source.datasetId, {
+            ...spec,
+            limit: Math.min(spec.limit ?? MAX_ROWS + 1, MAX_ROWS + 1),
+          })
+        : await datasetService.execute(source.datasetId, MAX_ROWS + 1)
       const { rows, truncated } = truncateRows(result.rows as Record<string, unknown>[], MAX_ROWS)
-      charts.push({ ...base, columns: result.columns, rows, truncated, aggregated: false })
+      charts.push({ ...base, columns: result.columns, rows, truncated, aggregated: !!spec })
     } catch (e) {
       // 单张图表失败不影响整体报表
       charts.push({
