@@ -19,6 +19,7 @@ import {
 import { buildDataScopeWhere, ensureDataScope } from '../../utils/data-scope'
 import { ADMIN_ROLE_CODE } from '../../middleware/role'
 import { signUploadUrlsDeep } from '../../utils/upload-url'
+import { buildDashboardOrderBy } from '../../utils/dashboard-sort'
 
 /**
  * 对看板输出中的 layout 与图表 config 做上传地址签名
@@ -86,6 +87,7 @@ export async function list(q: {
   userId?: number
   groupId?: number
   ungrouped?: boolean
+  sortBy?: string
 }) {
   const { page, pageSize, skip, take } = parsePagination(q)
   const where: any = {}
@@ -125,7 +127,7 @@ export async function list(q: {
           favorites: { where: { userId: q.userId }, select: { id: true } },
         }
       : summarySelect,
-    orderBy: { createdAt: 'desc' },
+    orderBy: buildDashboardOrderBy(q.sortBy),
     page,
     pageSize,
     skip,

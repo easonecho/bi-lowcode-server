@@ -19,6 +19,8 @@ export const listDashboardSchema = paginationSchema.extend({
     onlyFavorites: booleanParam,
     groupId: z.coerce.number().int().optional(), // P2-3: 按分组筛选
     ungrouped: booleanParam, // P2-3: 仅未分组
+    // 列表排序字段（日期倒序 / 名称正序）
+    sortBy: z.enum(['createdAt', 'updatedAt', 'name']).optional(),
   }),
 })
 
