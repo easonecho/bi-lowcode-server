@@ -118,7 +118,7 @@ export async function list(q: {
     Object.assign(where, dataScopeWhere)
   }
 
-  return paginate(prisma.dashboard as any, {
+  const result = await paginate(prisma.dashboard as any, {
     where,
     // 🔑 列表只返回摘要字段（不含 layout），避免响应体随画布规模膨胀
     select: q.userId
@@ -133,6 +133,14 @@ export async function list(q: {
     skip,
     take,
   })
+
+  // 🔑 已发布/草稿数量按当前筛选条件全量统计，避免只统计当前页
+  const [published, draft] = await Promise.all([
+    prisma.dashboard.count({ where: { ...where, status: 1 } }),
+    prisma.dashboard.count({ where: { ...where, status: 0 } }),
+  ])
+
+  return { ...result, counts: { published, draft } }
 }
 
 // ============================================================================
