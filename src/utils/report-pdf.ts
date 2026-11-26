@@ -241,3 +241,84 @@ export async function buildReportPdf(
   doc.end()
   return done
 }
+
+export interface CanvasPdfInput {
+  title: string
+  image: Buffer
+}
+
+/** 读取 PNG 宽高 (IHDR), 非 PNG 或尺寸非法返回 null */
+export function readPngSize(buffer: Buffer): { width: number; height: number } | null {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 24) return null
+  // PNG 文件签名: 89 50 4E 47 0D 0A 1A 0A
+  if (buffer.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return null
+  const width = buffer.readUInt32BE(16)
+  const height = buffer.readUInt32BE(20)
+  if (width <= 0 || height <= 0) return null
+  return { width, height }
+}
+
+/**
+ * 生成画布 PDF: 将前端导出的 PNG 整图嵌入 A4 页面。
+ *
+ * 不依赖 Chromium: 图像由浏览器渲染, 服务端只负责排版与封装。
+ * 标题含中文且无可用中文字体时跳过标题, 保证图表图像本身不受影响。
+ */
+export function buildCanvasPdf(
+  input: CanvasPdfInput,
+  candidates: ReportFontCandidate[] = DEFAULT_REPORT_FONT_CANDIDATES,
+): Promise<Buffer> {
+  const size = readPngSize(input.image)
+  const landscape = !!size && size.width > size.height
+  const margin = 24
+  const doc = new PDFDocument({
+    size: 'A4',
+    layout: landscape ? 'landscape' : 'portrait',
+    margin,
+    info: { Title: input.title, Creator: 'BI Report' },
+  })
+  const chunks: Buffer[] = []
+  const done = new Promise<Buffer>((resolve, reject) => {
+    doc.on('data', (chunk: Buffer) => chunks.push(chunk))
+    doc.on('end', () => resolve(Buffer.concat(chunks)))
+    doc.on('error', reject)
+  })
+
+  let top = margin
+  const fontCandidate = resolveReportFont(candidates)
+  const canDrawTitle = !!input.title && (!containsCjk(input.title) || !!fontCandidate)
+  if (canDrawTitle) {
+    try {
+      if (fontCandidate) {
+        doc.registerFont('canvas-font', fontCandidate.path, fontCandidate.family)
+        doc.font('canvas-font')
+      }
+      doc
+        .fontSize(14)
+        .fillColor('#111111')
+        .text(input.title, margin, top, {
+          width: doc.page.width - margin * 2,
+          ellipsis: true,
+        })
+      top = doc.y + 8
+    } catch (e) {
+      logger.warn(
+        {
+          module: 'report',
+          action: 'canvas-pdf',
+          reason: e instanceof Error ? e.message : String(e),
+        },
+        '画布 PDF 标题绘制失败, 已跳过标题',
+      )
+      top = margin
+    }
+  }
+
+  doc.image(input.image, margin, top, {
+    fit: [doc.page.width - margin * 2, doc.page.height - top - margin],
+    align: 'center',
+    valign: 'center',
+  })
+  doc.end()
+  return done
+}

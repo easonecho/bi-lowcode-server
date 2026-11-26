@@ -4,8 +4,9 @@
 import Router from '@koa/router'
 import { validate } from '../../middleware/validate'
 import { requirePermission } from '../../middleware/role'
-import { exportDatasetSchema, exportChartSchema } from './export.dto'
+import { exportDatasetSchema, exportChartSchema, exportDashboardPdfSchema } from './export.dto'
 import { exportService, type ExportStreamResult } from './export.service'
+import { buildCanvasPdf, buildReportPdfFilename } from '../../utils/report-pdf'
 import logger from '../../utils/logger'
 import { recordExportFailure } from '../../utils/metrics'
 import type { Context } from 'koa'
@@ -149,6 +150,28 @@ router.post(
     })
     setDownloadHeaders(ctx, r)
   }),
+)
+
+/** POST /api/export/dashboard/pdf — 画布 PNG 由服务端排版为 PDF */
+router.post(
+  '/dashboard/pdf',
+  requirePermission('dashboard:view'),
+  validate(exportDashboardPdfSchema),
+  async (ctx) => {
+    const { name, image } = ctx.request.body as { name?: string; image: string }
+    const base64 = image.slice(image.indexOf(',') + 1)
+    const png = Buffer.from(base64, 'base64')
+    if (png.length === 0) ctx.throw(400, '图片数据为空')
+    const pdf = await buildCanvasPdf({ title: name?.trim() || 'Dashboard', image: png })
+    const filename = buildReportPdfFilename(name?.trim() || 'dashboard', new Date())
+    ctx.set('Content-Type', 'application/pdf')
+    ctx.set(
+      'Content-Disposition',
+      `attachment; filename="${encodeURIComponent(filename)}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    )
+    ctx.set('Cache-Control', 'no-store')
+    ctx.body = pdf
+  },
 )
 
 export default router

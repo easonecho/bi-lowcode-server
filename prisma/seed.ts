@@ -1137,6 +1137,86 @@ async function main() {
     `   - 角色菜单分配: ADMIN(${adminMenuIds.length}) / USER(${userMenuIds.length}) / VIEWER(${viewerMenuIds.length})`,
   )
 
+  // 非平台租户菜单补录: 平台新增菜单/按钮后, 其他租户无需再手工维护
+  async function syncOtherTenantMenus() {
+    const tenants = await prisma.tenant.findMany({ where: { deleted: false, id: { not: 1 } } })
+    if (tenants.length === 0) return
+
+    const platformMenus = await prisma.menu.findMany({ where: { tenantId: 1, deleted: false } })
+    const depth = (menu: (typeof platformMenus)[number]) => {
+      let level = 0
+      let parentId = menu.parentId
+      const seen = new Set<number>()
+      while (parentId && !seen.has(parentId)) {
+        seen.add(parentId)
+        const parent = platformMenus.find((m) => m.id === parentId)
+        if (!parent) break
+        level++
+        parentId = parent.parentId
+      }
+      return level
+    }
+    // 父菜单必须先建, 才能把子菜单挂到对应租户的父级 ID 下
+    platformMenus.sort((a, b) => depth(a) - depth(b))
+
+    const keyOf = (m: { menuType: string; path: string | null; perms: string | null }) =>
+      `${m.menuType}:${m.path ?? ''}:${m.perms ?? ''}`
+    let createdCount = 0
+
+    for (const tenant of tenants) {
+      const existing = await prisma.menu.findMany({
+        where: { tenantId: tenant.id, deleted: false },
+      })
+      const existingByKey = new Map(existing.map((m) => [keyOf(m), m]))
+      const platformToTenantId = new Map<number, number>()
+
+      for (const menu of platformMenus) {
+        const found = existingByKey.get(keyOf(menu))
+        if (found) {
+          platformToTenantId.set(menu.id, found.id)
+          continue
+        }
+        const row = await prisma.menu.create({
+          data: {
+            name: menu.name,
+            parentId: menu.parentId === 0 ? 0 : (platformToTenantId.get(menu.parentId) ?? 0),
+            orderNum: menu.orderNum,
+            path: menu.path,
+            component: menu.component,
+            query: menu.query,
+            isFrame: menu.isFrame,
+            isCache: menu.isCache,
+            menuType: menu.menuType,
+            visible: menu.visible,
+            status: menu.status,
+            perms: menu.perms,
+            icon: menu.icon,
+            tenantId: tenant.id,
+            createBy: 'system',
+          },
+        })
+        existingByKey.set(keyOf(menu), row)
+        platformToTenantId.set(menu.id, row.id)
+        createdCount++
+      }
+
+      // 租户管理员默认拥有全部菜单, 避免补录后仍需逐个授权
+      const adminRoles = await prisma.role.findMany({
+        where: { tenantId: tenant.id, code: 'ADMIN', deleted: false },
+      })
+      const menuIds = [...platformToTenantId.values()]
+      for (const role of adminRoles) {
+        await prisma.roleMenu.createMany({
+          data: menuIds.map((menuId) => ({ roleId: role.id, menuId })),
+          skipDuplicates: true,
+        })
+      }
+    }
+
+    console.log(`   - 非平台租户菜单补录: ${tenants.length} 个租户, 新增 ${createdCount} 条菜单`)
+  }
+  await syncOtherTenantMenus()
+
   // ===========================================================================
   // 11. 创建仪表板模板 (预置模板 + 用户模板)
   // ===========================================================================
