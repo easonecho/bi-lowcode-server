@@ -21,7 +21,7 @@ router.get('/', requirePermission('dashboard:view'), validate(listDashboardSchem
   const { userId } = ctx.state.user as JwtPayload
   const query = (ctx.state.validatedQuery || ctx.query) as any
   const r = await dashboardService.list({ ...query, userId } as any)
-  ctx.body = ResponseUtil.paginate(r.list, r.total, r.page, r.pageSize)
+  ctx.body = ResponseUtil.paginate(r.list, r.total, r.page, r.pageSize, { counts: r.counts })
 })
 
 router.get('/:id', requirePermission('dashboard:view'), validate(idParamSchema), async (ctx) => {

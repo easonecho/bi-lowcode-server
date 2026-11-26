@@ -26,7 +26,7 @@ export const listDashboardSchema = paginationSchema.extend({
 
 export const createDashboardSchema = z.object({
   body: z.object({
-    name: z.string().min(1, '名称不能为空').max(100),
+    name: z.string().trim().min(1, '名称不能为空').max(100),
     description: z.string().max(500).optional(),
     layout: z.record(z.unknown()).optional(),
     thumbnail: z.string().optional(),
@@ -38,7 +38,7 @@ export const createDashboardSchema = z.object({
 export const updateDashboardSchema = idParamSchema.extend({
   body: z
     .object({
-      name: z.string().min(1).max(100).optional(),
+      name: z.string().trim().min(1).max(100).optional(),
       description: z.string().max(500).nullable().optional(),
       layout: z.record(z.unknown()).nullable().optional(),
       thumbnail: z.string().nullable().optional(),

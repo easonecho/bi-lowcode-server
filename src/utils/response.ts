@@ -8,24 +8,30 @@
  */
 
 export interface ApiResponse<T = any> {
-  code: number;        // 0=成功, 非0=失败
-  message: string;     // 提示信息
-  data?: T;            // 返回数据
+  code: number // 0=成功, 非0=失败
+  message: string // 提示信息
+  data?: T // 返回数据
 }
 
 export class ResponseUtil {
   /** 成功响应 */
   static success<T>(data?: T, message: string = 'success'): ApiResponse<T> {
-    return { code: 0, message, data };
+    return { code: 0, message, data }
   }
 
   /** 失败响应 */
   static error(message: string = 'error', code: number = -1): ApiResponse {
-    return { code, message, data: undefined };
+    return { code, message, data: undefined }
   }
 
-  /** 分页响应 */
-  static paginate<T>(list: T[], total: number, page: number, pageSize: number): ApiResponse {
+  /** 分页响应 (extra 用于附加统计等扩展字段) */
+  static paginate<T>(
+    list: T[],
+    total: number,
+    page: number,
+    pageSize: number,
+    extra?: Record<string, unknown>,
+  ): ApiResponse {
     return {
       code: 0,
       message: 'success',
@@ -35,7 +41,8 @@ export class ResponseUtil {
         page,
         pageSize,
         totalPages: Math.ceil(total / pageSize),
+        ...(extra || {}),
       },
-    };
+    }
   }
 }

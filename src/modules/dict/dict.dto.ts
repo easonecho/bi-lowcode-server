@@ -3,26 +3,33 @@
  */
 import { z } from 'zod'
 
-export const createDictSchema = z.object({
-  type: z.string().min(1).max(50),
-  name: z.string().min(1).max(100),
+const createDictBodySchema = z.object({
+  type: z.string().trim().min(1).max(50),
+  name: z.string().trim().min(1).max(100),
   description: z.string().max(200).optional(),
   status: z.number().int().default(1),
 })
 
-export const updateDictSchema = createDictSchema.partial()
-
-export const createDictItemSchema = z.object({
+const createDictItemBodySchema = z.object({
   dictId: z.number().int(),
-  label: z.string().min(1).max(100),
-  value: z.string().min(1).max(100),
+  label: z.string().trim().min(1).max(100),
+  value: z.string().trim().min(1).max(100),
   sort: z.number().int().default(0),
   status: z.number().int().default(1),
 })
 
-export const updateDictItemSchema = createDictItemSchema.partial()
+const updateDictBodySchema = createDictBodySchema.partial()
+const updateDictItemBodySchema = createDictItemBodySchema.partial()
 
-export type CreateDictInput = z.infer<typeof createDictSchema>
-export type UpdateDictInput = z.infer<typeof updateDictSchema>
-export type CreateDictItemInput = z.infer<typeof createDictItemSchema>
-export type UpdateDictItemInput = z.infer<typeof updateDictItemSchema>
+export const createDictSchema = z.object({ body: createDictBodySchema })
+
+export const updateDictSchema = z.object({ body: updateDictBodySchema })
+
+export const createDictItemSchema = z.object({ body: createDictItemBodySchema })
+
+export const updateDictItemSchema = z.object({ body: updateDictItemBodySchema })
+
+export type CreateDictInput = z.infer<typeof createDictBodySchema>
+export type UpdateDictInput = z.infer<typeof updateDictBodySchema>
+export type CreateDictItemInput = z.infer<typeof createDictItemBodySchema>
+export type UpdateDictItemInput = z.infer<typeof updateDictItemBodySchema>

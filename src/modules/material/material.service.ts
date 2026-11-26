@@ -8,6 +8,8 @@ import path from 'path'
 import fs from 'fs'
 import { createHash } from 'crypto'
 import { prisma } from '../../config/prisma'
+import { BizException } from '../../utils/biz-error'
+import { ErrorCode } from '../../constants/error-code'
 import { getTenantId } from '../../utils/request-context'
 import { signUploadUrl } from '../../utils/upload-url'
 
@@ -34,13 +36,25 @@ function ensureUploadDir() {
   }
 }
 
-/** 根据 MIME 推断素材分类 */
-function inferType(mimeType: string, originalName: string): string {
-  if (mimeType.startsWith('video/')) return 'video'
-  if (mimeType.startsWith('image/')) return 'image'
-  // SVG 视为装饰素材 (边框/角标等矢量装饰)
-  if (mimeType.includes('svg') || originalName.toLowerCase().endsWith('.svg')) return 'decor'
-  return 'decor'
+/** 允许上传的素材扩展名 */
+const IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.ico']
+const VIDEO_EXTS = ['.mp4', '.webm', '.ogg', '.mov', '.m4v']
+const DECOR_EXTS = ['.svg']
+const ALLOWED_EXTS = [...IMAGE_EXTS, ...VIDEO_EXTS, ...DECOR_EXTS]
+
+/**
+ * 根据真实 MIME + 扩展名校验并推断素材分类
+ * 不信任客户端传入的 type, 非法格式返回 null
+ */
+function resolveMaterialType(
+  mimeType: string,
+  originalName: string,
+): 'image' | 'video' | 'decor' | null {
+  const ext = path.extname(originalName || '').toLowerCase()
+  if (!ALLOWED_EXTS.includes(ext)) return null
+  if (VIDEO_EXTS.includes(ext)) return mimeType.startsWith('video/') ? 'video' : null
+  if (DECOR_EXTS.includes(ext)) return 'decor'
+  return mimeType.startsWith('image/') ? 'image' : null
 }
 
 /** 生成唯一文件名: 时间戳-随机串.扩展名 */
@@ -116,6 +130,11 @@ export const materialService = {
     opts: { name?: string; type?: string; description?: string },
   ) {
     ensureUploadDir()
+    const mimeType = file.mimetype || 'application/octet-stream'
+    const inferred = resolveMaterialType(mimeType, file.originalname)
+    if (!inferred) {
+      throw new BizException(ErrorCode.PARAM_ERROR, '不支持的素材格式, 仅支持图片 / 视频 / SVG')
+    }
     const tenantId = getTenantId()
     const hash = await hashUploadedFile(file)
 
@@ -151,8 +170,7 @@ export const materialService = {
       }
     }
 
-    const mimeType = file.mimetype || 'application/octet-stream'
-    const type = opts.type || inferType(mimeType, file.originalname)
+    const type = opts.type === 'decor' && inferred === 'image' ? 'decor' : inferred
     const url = `/uploads/${fileName}`
     // 图片素材: 缩略图 = 自身 url; 其他暂无缩略图
     const thumbnail = existing?.thumbnail ?? (type === 'image' ? url : null)

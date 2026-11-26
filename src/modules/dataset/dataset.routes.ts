@@ -358,17 +358,23 @@ router.post('/upload', requirePermission('dataset:create'), upload.single('file'
 })
 
 /** PUT /api/datasets/:id/data 替换文件数据集的数据文件 (multipart/form-data) */
-router.put('/:id/data', requirePermission('dataset:edit'), upload.single('file'), async (ctx) => {
-  if (!ctx.file) {
-    ctx.status = 400
-    ctx.body = ResponseUtil.error('未上传文件', 400)
-    return
-  }
-  ctx.body = ResponseUtil.success(
-    await datasetService.replaceFileData(ctx.params.id as any, ctx.file as any),
-    '数据文件已替换',
-  )
-})
+router.put(
+  '/:id/data',
+  requirePermission('dataset:edit'),
+  validate(idParamSchema),
+  upload.single('file'),
+  async (ctx) => {
+    if (!ctx.file) {
+      ctx.status = 400
+      ctx.body = ResponseUtil.error('未上传文件', 400)
+      return
+    }
+    ctx.body = ResponseUtil.success(
+      await datasetService.replaceFileData(ctx.params.id as any, ctx.file as any),
+      '数据文件已替换',
+    )
+  },
+)
 
 /** POST /api/datasets/validate-expression 校验计算字段表达式 */
 router.post(
