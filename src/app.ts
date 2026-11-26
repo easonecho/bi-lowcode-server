@@ -13,6 +13,7 @@ import logger from 'koa-logger'
 import cors from '@koa/cors'
 import helmet from 'koa-helmet'
 import { config, getCorsOrigins } from './config'
+import { ErrorCode, ErrorMessage } from './constants/error-code'
 import { errorHandler } from './middleware/error'
 import { requestLogger } from './middleware/request-logger'
 import { authMiddleware } from './middleware/auth'
@@ -293,7 +294,7 @@ startOnlineSync()
 /**
  * 根路由 - 健康检查
  */
-app.use(async (ctx) => {
+app.use((ctx) => {
   if (ctx.path === '/' || ctx.path === '/api') {
     ctx.body = {
       code: 0,
@@ -321,6 +322,15 @@ app.use(async (ctx) => {
         },
       },
     }
+    return
+  }
+
+  // 未匹配任何路由: 返回与业务错误一致的 JSON 404, 避免 Koa 默认纯文本 Not Found
+  ctx.status = 404
+  ctx.body = {
+    code: ErrorCode.NOT_FOUND,
+    message: ErrorMessage[ErrorCode.NOT_FOUND],
+    data: undefined,
   }
 })
 

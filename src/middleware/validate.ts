@@ -30,11 +30,10 @@ export function validate(schema: ZodSchema) {
     const result = schema.safeParse(input)
 
     if (!result.success) {
-      // 提取第一个错误信息
+      // 只暴露出错字段路径, 不透出 zod 内部英文错误文案
       const firstError = result.error.issues[0]
-      const message = firstError
-        ? `${firstError.path.join('.')}: ${firstError.message}`
-        : '参数校验失败'
+      const field = firstError ? firstError.path.slice(1).join('.') : ''
+      const message = field ? `参数校验失败: ${field}` : '参数校验失败'
 
       throw BizException.paramError(message)
     }
