@@ -19,7 +19,14 @@ router.get('/current', async (ctx) => {
 
 /** GET /api/tenants - 租户分页列表 (管理员) */
 router.get('/', requirePlatformAdmin, validate(listTenantSchema), async (ctx) => {
-  const r = await tenantService.list(ctx.query as any)
+  // validatedQuery 保留 digit 转换后的 number；ctx.query 会被 Koa 重新序列化为字符串
+  const query = (ctx.state.validatedQuery || ctx.query) as {
+    page?: number
+    pageSize?: number
+    keyword?: string
+    status?: number
+  }
+  const r = await tenantService.list(query)
   ctx.body = ResponseUtil.paginate(r.list, r.total, r.page, r.pageSize)
 })
 

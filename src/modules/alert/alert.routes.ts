@@ -44,7 +44,8 @@ router.get(
   requirePermission('dataset:view'),
   validate(listAlertRulesSchema),
   async (ctx) => {
-    const { datasetId } = ctx.query as unknown as { datasetId: number }
+    // validatedQuery 保留 digit 转换后的 number；ctx.query 会被 Koa 重新序列化为字符串
+    const { datasetId } = (ctx.state.validatedQuery || ctx.query) as { datasetId: number }
     ctx.body = ResponseUtil.success(await listRules(datasetId))
   },
 )
